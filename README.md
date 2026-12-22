@@ -2,7 +2,15 @@
 
 Petpooja KOTs on screen + dosa production batches + configurable production slips.
 
-## Run
+## Install on Windows (recommended)
+Run `SmashBoard-Setup.exe` on the PC where Petpooja runs (64-bit Windows 10 or 11). It needs no Node.js. It asks for the printer name and an Admin PIN, then adds the KOT printer, lets the shop's other screens connect, and starts Smash Board now and with Windows.
+- The program has no black window: look for its icon near the clock (Open kitchen board, Show log, Exit). It restarts by itself if it stops.
+- Data is in `C:\ProgramData\SmashBoard`. Updating: run a newer `SmashBoard-Setup.exe`; orders, menu and PIN are kept. Uninstalling keeps that folder too.
+- Moving from the `start.bat` version: close the black window and choose its folder in the installer.
+- Forgot the PIN: Start menu > Smash Board > Reset Admin PIN.
+- Build it on Linux with `installer/build.sh`. GitHub Actions also builds it and tests it on Windows.
+
+## Run without the installer
 1. Install Node.js 24 (https://nodejs.org) on the KDS PC (192.168.1.176).
 2. Double-click `start.bat`. First run prints the Admin PIN ONCE: write it down. The kitchen screens need no PIN.
 3. Open http://localhost:3100 (other devices: http://192.168.1.176:3100).

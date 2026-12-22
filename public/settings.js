@@ -225,8 +225,8 @@ async function screensPage(page) {
         E('div', 'row', copy(ip, 'IP address'), copy(kot, 'IP:port')),
         E('p', 'muted small', 'In Windows: Add printer, TCP/IP port, enter the IP address and port above. In Petpooja, print the KOT to it as a second printer. This program only reads; it never prints.')),
       E('div', 'card', E('strong', null, 'Is Petpooja on this same PC?'),
-        E('p', 'muted', 'Close Petpooja, double-click setup-printer.bat in the Smash Board folder, then open Petpooja again. It adds a printer named "SmashKDS" at 127.0.0.1, which keeps working when this PC\'s address changes.'),
-        E('p', 'muted small', 'In Petpooja, choose SmashKDS for KOT (not Bill) and keep the paper printer as well. Setting it up by hand? Use 127.0.0.1 and untick "SNMP Status Enabled", or Windows can show the printer as offline and hold every KOT.')));
+        E('p', 'muted', 'SmashBoard-Setup.exe already added the printer, with the name you chose ("SmashKDS" unless you changed it). Printer missing? Close Petpooja, open "Set up KOT printer" in the Start menu (or setup-printer.bat in the Smash Board folder), then open Petpooja again. It keeps working when this PC\'s address changes.'),
+        E('p', 'muted small', 'In Petpooja, choose that printer for KOT (not Bill) and keep the paper printer as well. Setting it up by hand? Use 127.0.0.1 and untick "SNMP Status Enabled", or Windows can show the printer as offline and hold every KOT.')));
   };
   const head = [h('h1', null, 'Screens & Connection'), h('p', 'lead', 'The addresses the TV, other screens and the Petpooja printer use to reach this PC.')];
   if (s.ip_alert) {
