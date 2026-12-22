@@ -150,6 +150,8 @@ FunctionEnd
 
 Function settingsShow
   !insertmacro MUI_HEADER_TEXT "Set up Smash Board" "Install this on the cash counter PC, where Petpooja runs."
+  GetDlgItem $0 $HWNDPARENT 1                ; this page starts the installation, so its button must say so
+  SendMessage $0 ${WM_SETTEXT} 0 "STR:$(^InstallBtn)"
   nsDialogs::Create 1018
   Pop $0
   ${NSD_CreateLabel} 0 0 100% 10u "Printer name (you will choose this name in Petpooja for KOT)"
