@@ -1,7 +1,7 @@
 name: Windows installer
 on:
   push:
-    paths: ['installer/**', 'src/**', 'public/**', 'server.js', 'reset-pin.js', 'package.json', 'setup-printer.*', '.github/workflows/installer.yml']
+    paths: ['installer/**', 'src/**', 'public/**', 'server.js', 'reset-pin.js', 'package.json', 'setup-printer.*', 'check-connection.bat', '.github/workflows/installer.yml']
   workflow_dispatch:
 permissions:
   contents: read

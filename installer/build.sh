@@ -12,7 +12,7 @@ stage=$work/app; mkdir -p "$stage/installer" "$cache" "$root/dist"
 [ -f "$cache/LICENSE" ] || curl -fsSL -o "$cache/LICENSE" "https://raw.githubusercontent.com/nodejs/node/$NODE/LICENSE"
 echo "$NODE_SHA  $cache/node.exe" | sha256sum -c -
 
-cp -r "$root/src" "$root/public" "$root/server.js" "$root/reset-pin.js" "$root/package.json" "$root/README.md" "$root/setup-printer.bat" "$root/setup-printer.ps1" "$stage"
+cp -r "$root/src" "$root/public" "$root/server.js" "$root/reset-pin.js" "$root/package.json" "$root/README.md" "$root/setup-printer.bat" "$root/setup-printer.ps1" "$root/check-connection.bat" "$stage"
 cp "$here/first-run.js" "$stage/installer"; cp "$here/reset-pin-installed.bat" "$stage/reset-pin.bat"
 cp "$cache/node.exe" "$stage"; cp "$cache/LICENSE" "$stage/NODE-LICENSE.txt"
 
