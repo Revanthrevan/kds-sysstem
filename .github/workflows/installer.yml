@@ -1,0 +1,26 @@
+name: Windows installer
+on:
+  push:
+    paths: ['installer/**', 'src/**', 'public/**', 'server.js', 'reset-pin.js', 'package.json', 'setup-printer.*', '.github/workflows/installer.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -y -q nsis gcc-mingw-w64-x86-64
+      - run: installer/build.sh && sha256sum dist/SmashBoard-Setup.exe
+      - uses: actions/upload-artifact@v4
+        with: { name: SmashBoard-Setup, path: dist/SmashBoard-Setup.exe, if-no-files-found: error }
+  test:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: SmashBoard-Setup, path: dist }
+      - run: Get-FileHash dist/SmashBoard-Setup.exe | Format-List; ./installer/test-windows.ps1
+        shell: pwsh

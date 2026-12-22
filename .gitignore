@@ -1,3 +1,6 @@
 # Live data: orders, PIN hashes, captured KOTs
 data/
 node_modules/
+
+# Built installer
+dist/
