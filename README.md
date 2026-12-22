@@ -10,7 +10,14 @@ Petpooja KOTs on screen + dosa production batches + configurable production slip
 
 Data is in the `data` folder (SQLite). Back it up by copying that folder.
 
-## Petpooja (unchanged)
+## Petpooja on the same PC
+1. Start `start.bat`, then double-click `setup-printer.bat`. It adds a printer `SmashKDS` that sends to 127.0.0.1, port 9100, with SNMP off (so Windows does not show it as offline).
+2. Close and open Petpooja, and choose `SmashKDS` for **KOT** (not Bill). Keep the paper printer as well.
+3. Send a KOT. Settings > Screens & Connection > "Last print received" says what arrived and, if it was ignored, why.
+
+If "Automatic KOT Printing" is on, the Windows default printer must be the real paper printer, never `SmashKDS` or `kds`.
+
+## Petpooja on another PC
 On the Petpooja PC add a printer `kds`: Raw port 9100 to 192.168.1.176, driver "Generic / Text Only".
 Paper KOTs still print to the Epson as before. The app only reads KOTs; it never sends to the KOT port.
 
@@ -36,7 +43,7 @@ Sound: browsers keep sound off until someone presses a key or taps. Press OK on 
 Shows this PC's address, the TV link and the kitchen-board link (each with a QR code to scan with a phone), the exact Petpooja printer settings (IP, port 9100, Raw, Generic / Text Only), and a live check: when the last order arrived, orders today, TVs and screens connected. If the PC has several addresses, pick the shop one. If the PC's address changes, the program warns on the kitchen board, on this page and in the black window, because Petpooja and the TV would still point at the old one. Give the PC a fixed address in the router (DHCP reservation) so this never happens.
 
 ## Tests
-`npm test` (52 tests).
+`npm test`
 
 ## Ready, Dispatch, Announce, Past orders
 - When every switch of an order is on (or Mark all ready is pressed) the order is READY: it turns green on the TV and the voice calls it. It stays on the board.

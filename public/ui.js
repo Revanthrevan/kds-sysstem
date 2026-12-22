@@ -173,7 +173,7 @@ SB.confirm = ({ title, message, ok = 'OK', danger }) => new Promise(res => {
 /* ---------- API + login ---------- */
 const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} } };
 // The kitchen screens have no login. Only the admin has a PIN, and that access lives in memory.
-SB.BUILD = 9;   // must match the program on the kitchen PC (see /api/state)
+SB.BUILD = 10;   // must match the program on the kitchen PC (see /api/state)
 SB.user = { name: 'Employee', role: 'master' }; SB.token = null;
 store.set('sb_token', null); store.set('sb_user', null);   // forget the old employee login of earlier versions
 SB.adminToken = null; SB.adminUser = null;               // admin access lives in memory only: closing Settings, locking or a reload ends it

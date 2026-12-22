@@ -21,7 +21,7 @@ const { createSpeaker } = require('./speaker');
 const petpooja = require('./petpooja');
 const kotslip = require('./kotslip');
 
-const BUILD = 9;   // the pages compare this with their own number: a page newer than the running program tells the person to restart it
+const BUILD = 10;   // the pages compare this with their own number: a page newer than the running program tells the person to restart it
 
 function createApp(db, opts = {}) {
   const publicDir = opts.publicDir || path.join(__dirname, '..', 'public');
@@ -56,6 +56,15 @@ function createApp(db, opts = {}) {
     return { tawas: tawas.list(db), batches: bs, pending: [...byVariety.values()], unmapped: [...unmapped.values()], auto_assign: getSetting(db, 'auto_assign', true) !== false, limits: batches.limits(db), hints: batches.hints(db), previous: batches.previousOrders(db) };
   }
 
+  // a failure here must never lose an order or a saved change
+  const assignWaiting = () => { try { batches.autoAssign(db); } catch (e) { console.error('auto-assign:', e.message); } };
+  // hand an order over: it leaves the board, the TV and every batch that has not started
+  function dispatch(oid) {
+    if (!orders.markDone(db, oid)) return false;
+    try { batches.releaseOrder(db, oid); } catch (e) { console.error('dispatch:', e.message); }
+    send('done', { id: oid }); return true;
+  }
+
   const R = [];   // [method, regex, role|null, handler]
   const route = (m, p, role, h) => R.push([m, new RegExp('^' + p.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), role, h]);
   const id = c => Number(c.params.id);
@@ -72,7 +81,7 @@ function createApp(db, opts = {}) {
   // screens and connection: the links other screens need, the printer address, and whether orders are arriving
   route('GET', '/api/screens', 'admin', () => {
     const live = [...clients];
-    return screens.info(db, { ips: lanIps(), httpPort: opts.httpPort || 3000, kotPort: deps.kotPort, tvs: live.filter(c => c.role === 'tv').length, screens: live.filter(c => c.role !== 'tv').length });
+    return { last_print: lastPrint, order_source: sourceOf(), ...screens.info(db, { ips: lanIps(), httpPort: opts.httpPort || 3000, kotPort: deps.kotPort, tvs: live.filter(c => c.role === 'tv').length, screens: live.filter(c => c.role !== 'tv').length }) };
   });
   route('POST', '/api/screens/ack', 'admin', c => screens.ackIpAlert(db, c.user.name));
   route('POST', '/api/login', null, c => auth.login(db, c.body.name, c.body.pin));
@@ -82,8 +91,8 @@ function createApp(db, opts = {}) {
   route('GET', '/api/catalog', null, () => ({ fields: FIELDS, formats: FORMATS, paper: Object.fromEntries(Object.entries(PAPER).map(([k, v]) => [k, { cols: v.cols, thermal: v.thermal }])) }));
 
   route('GET', '/api/menu', null, () => menu.listMenu(db));
-  route('POST', '/api/menu', 'perm:menu', c => { const r = menu.saveMenuItem(db, c.user.name, c.body); refresh('production'); send('refresh', { topic: 'menu' }); return r; });
-  route('PUT', '/api/menu/:id', 'perm:menu', c => { const r = menu.saveMenuItem(db, c.user.name, c.body, id(c)); refresh('production'); send('refresh', { topic: 'menu' }); return r; });
+  route('POST', '/api/menu', 'perm:menu', c => { const r = menu.saveMenuItem(db, c.user.name, c.body); assignWaiting(); refresh('production'); send('refresh', { topic: 'menu' }); return r; });
+  route('PUT', '/api/menu/:id', 'perm:menu', c => { const r = menu.saveMenuItem(db, c.user.name, c.body, id(c)); assignWaiting(); refresh('production'); send('refresh', { topic: 'menu' }); return r; });
 
   route('GET', '/api/tawas', null, () => tawas.list(db));
   route('POST', '/api/tawas', 'perm:tawas', c => { const r = tawas.save(db, c.user.name, c.body); batches.autoAssign(db); refresh('production'); return r; });
@@ -198,7 +207,7 @@ function createApp(db, opts = {}) {
   });
 
   // kitchen-screen actions that already existed in the first bridge (no login: any kitchen screen can use them)
-  route('POST', '/done', null, c => { const oid = Number(c.query.get('id')); if (orders.markDone(db, oid)) send('done', { id: oid }); return null; });
+  route('POST', '/done', null, c => { const oid = Number(c.query.get('id')); if (dispatch(oid)) refresh('production'); return null; });
   route('POST', '/item', null, c => {
     const oid = Number(c.query.get('id')), i = Number(c.query.get('i')), ready = c.query.get('ready') === '1';
     const was = isReady(oid);
@@ -230,8 +239,9 @@ function createApp(db, opts = {}) {
   route('GET', '/ping', null, () => ({ kds: true }));
 
   async function handle(req, res) {
-    const url = new URL(req.url, 'http://x');
     const cors = { 'Access-Control-Allow-Origin': '*' };
+    let url;
+    try { url = new URL(req.url, 'http://x'); } catch (e) { res.writeHead(400, cors); return res.end('Bad address'); }   // e.g. "//" from a network scanner
     if (req.method === 'OPTIONS') { res.writeHead(204, { ...cors, 'Access-Control-Allow-Headers': 'content-type, authorization', 'Access-Control-Allow-Methods': 'GET,POST,PUT' }); return res.end(); }
 
     if (url.pathname === '/events') {
@@ -319,14 +329,31 @@ function createApp(db, opts = {}) {
   async function forwardKot(orderId, raw) {
     // claim the order first: two quick triggers can never both print it
     if (!run(db, 'UPDATE orders SET printed_at = ? WHERE id = ? AND printed_at IS NULL', Date.now(), orderId).changes) return { skipped: true };
-    try { await printRaw(kotPrintCfg(), raw); lastKotPrint = { ok: true, at: Date.now(), orderId }; audit(db, 'system', 'kot_print', 'order', orderId, null); return { ok: true }; }
+    const job = { orderId, at: Date.now(), looped: false }; sentOut.set(hash(rawprint.prepare(raw, kotPrintCfg())), job);
+    try { await printRaw(kotPrintCfg(), raw); if (job.looped) return { ok: false }; lastKotPrint = { ok: true, at: Date.now(), orderId }; audit(db, 'system', 'kot_print', 'order', orderId, null); return { ok: true }; }
     catch (e) { lastKotPrint = { ok: false, at: Date.now(), orderId, error: e.message }; audit(db, 'system', 'kot_print_failed', 'order', orderId, { error: e.message }); console.error('KOT print failed:', e.message); throw e; }
   }
+
+  // If the Windows default printer is the Smash Board printer itself, a KOT sent to paper comes straight back here. It must not become another order.
+  const hash = raw => require('crypto').createHash('sha1').update(raw).digest('hex');
+  const sentOut = new Map(), LOOP_MS = 20000;
+  function isOwnPrint(raw) {
+    const now = Date.now();
+    for (const [k, j] of sentOut) if (now - j.at > LOOP_MS) sentOut.delete(k);
+    const job = sentOut.get(hash(raw)); if (!job) return false;
+    job.looped = true;
+    lastKotPrint = { ok: false, at: now, orderId: job.orderId, error: 'The default printer on this PC is the Smash Board printer itself, so nothing came out on paper. In Windows, set the real KOT printer as the default printer.' };
+    console.error('KOT print failed:', lastKotPrint.error); return true;
+  }
+
+  // what happened to the last print that reached this program (Settings > Screens & Connection, and the black window)
+  let lastPrint = null;
+  const seenPrint = (raw, result, note) => { lastPrint = { at: Date.now(), bytes: raw ? raw.length : 0, result, note }; return null; };
 
   // the same print job arriving twice within a few seconds (a double send from the POS) is one order, not two
   const recentKots = new Map();
   function isRepeat(raw) {
-    const now = Date.now(), key = require('crypto').createHash('sha1').update(raw).digest('hex');
+    const now = Date.now(), key = hash(raw);
     for (const [k, t] of recentKots) if (now - t > 5000) recentKots.delete(k);
     if (recentKots.has(key)) return true; recentKots.set(key, now); return false;
   }
@@ -340,12 +367,17 @@ function createApp(db, opts = {}) {
 
   // one print job from Petpooja. Bills, token slips and empty probes are not orders: they are ignored (the capture file is still kept).
   function onKot(parsed, raw) {
-    if (!isKot(parsed)) return null;
-    if (sourceOf() !== 'kot') return null;   // orders come from the Petpooja API instead; the capture file is still kept
-    if (raw && isRepeat(raw)) return null;
+    if (raw && isOwnPrint(raw)) return seenPrint(raw, 'loop', 'Ignored: this program\'s own paper KOT came back (wrong default printer)');
+    if (!isKot(parsed)) {
+      if (lastPrint && raw && raw.length < 8) return null;   // the empty page Windows sends after a KOT
+      return seenPrint(raw, 'not_kot', 'The connection works, but this print was not a KOT (a test page or a bill)');
+    }
+    if (sourceOf() !== 'kot') return seenPrint(raw, 'source', 'A KOT arrived but was ignored: Order Source is set to Petpooja API');
+    if (raw && isRepeat(raw)) return seenPrint(raw, 'repeat', 'Ignored: the same KOT arrived twice within 5 seconds');
     if (raw && !parsed.raw) parsed = { ...parsed, raw };
     const o = orders.ingest(db, parsed);
-    try { batches.autoAssign(db); } catch (e) { console.error('auto-assign:', e.message); }   // a failure here must never lose the order
+    seenPrint(raw, 'order', `KOT ${o.kotNo || o.id} received (${o.items.length} items)`);
+    assignWaiting();
     send('order', o);
     refresh('production');
     // A KOT that arrives as plain text (the "kds" Text Only driver, as in a real capture) has lost the POS layout: every word is its own line.
@@ -358,13 +390,13 @@ function createApp(db, opts = {}) {
   function autoDispatch(now = Date.now()) {
     const done = [];
     for (const oid of orders.dueForDispatch(db, now, display.config(db).auto_dispatch_minutes)) {
-      if (orders.markDone(db, oid)) { done.push(oid); send('done', { id: oid }); audit(db, 'system', 'auto_dispatch', 'order', oid, null); }
+      if (dispatch(oid)) { done.push(oid); audit(db, 'system', 'auto_dispatch', 'order', oid, null); }
     }
     if (done.length) refresh('production');
     return done;
   }
 
-  return { voice, handle, onKot, onWebhook, forwardKot, send, clients, production, autoDispatch };
+  return { voice, handle, onKot, onWebhook, lastPrint: () => lastPrint, forwardKot, send, clients, production, autoDispatch };
 }
 
 function readJson(req) {

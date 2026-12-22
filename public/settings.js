@@ -207,7 +207,8 @@ async function screensPage(page) {
   const paintStatus = st => {
     const lastTxt = st.last_kot_at ? `${ago(st.now - st.last_kot_at)} (${SB.time(st.last_kot_at)})` : 'None yet';
     status.replaceChildren(E('div', 'card', E('strong', null, 'Is it working right now?'),
-      E('div', 'kv', E('span', 'muted', 'Last order from Petpooja'), E('span', null, lastTxt),
+      E('div', 'kv', E('span', 'muted', 'Last print received'), E('span', null, st.last_print ? `${ago(st.now - st.last_print.at)}: ${st.last_print.note}` : 'Nothing since the program started'),
+        E('span', 'muted', 'Last order from Petpooja'), E('span', null, lastTxt),
         E('span', 'muted', 'Orders received today'), E('span', null, st.kots_today),
         E('span', 'muted', 'Customer TVs connected'), E('span', null, h('span', 'chip ' + (st.tv_connected ? 'ok' : 'dim'), st.tv_connected ? st.tv_connected + ' connected' : 'None')),
         E('span', 'muted', 'Kitchen screens connected'), E('span', null, st.screens_connected)),
@@ -222,7 +223,10 @@ async function screensPage(page) {
       E('div', 'card', E('strong', null, 'Petpooja printer that sends the orders here'),
         E('div', 'kv', E('span', 'muted', 'Printer IP address'), E('span', 'addr', ip), E('span', 'muted', 'Port'), E('span', null, `${s.kot_port}  (port type: Raw / Standard TCP/IP)`), E('span', 'muted', 'Driver'), E('span', null, 'Generic / Text Only')),
         E('div', 'row', copy(ip, 'IP address'), copy(kot, 'IP:port')),
-        E('p', 'muted small', 'In Windows: Add printer, TCP/IP port, enter the IP address and port above. In Petpooja, print the KOT to it as a second printer. This program only reads; it never prints.')));
+        E('p', 'muted small', 'In Windows: Add printer, TCP/IP port, enter the IP address and port above. In Petpooja, print the KOT to it as a second printer. This program only reads; it never prints.')),
+      E('div', 'card', E('strong', null, 'Is Petpooja on this same PC?'),
+        E('p', 'muted', 'Close Petpooja, double-click setup-printer.bat in the Smash Board folder, then open Petpooja again. It adds a printer named "SmashKDS" at 127.0.0.1, which keeps working when this PC\'s address changes.'),
+        E('p', 'muted small', 'In Petpooja, choose SmashKDS for KOT (not Bill) and keep the paper printer as well. Setting it up by hand? Use 127.0.0.1 and untick "SNMP Status Enabled", or Windows can show the printer as offline and hold every KOT.')));
   };
   const head = [h('h1', null, 'Screens & Connection'), h('p', 'lead', 'The addresses the TV, other screens and the Petpooja printer use to reach this PC.')];
   if (s.ip_alert) {

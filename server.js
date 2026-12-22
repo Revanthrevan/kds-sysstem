@@ -1,11 +1,11 @@
 // Smash Board: KDS + dosa production slips. Run:  node server.js   (or double-click start.bat)
-const net = require('net');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const db_ = require('./src/db');
 const { createApp } = require('./src/app');
 const { parseKot } = require('./src/kot');
+const { createKotListener } = require('./src/listener');
 const auth = require('./src/auth');
 const tawas = require('./src/tawas');
 const printers = require('./src/printers');
@@ -39,22 +39,11 @@ function start() {
   setInterval(() => { try { app.autoDispatch(); } catch (e) { console.error('auto-dispatch:', e.message); } }, 5000);
 
   // Petpooja prints KOTs to this "network printer": read here, shown on the board, and (if enabled) forwarded byte for byte to the printer on this PC.
-  net.createServer(sock => {
-    const chunks = []; let done = false, idle;
-    const flush = () => {
-      if (done) return; done = true; clearTimeout(idle);
-      const buf = Buffer.concat(chunks);
-      if (!buf.length) return;
-      fs.writeFileSync(path.join(captures, `${Date.now()}.bin`), buf);
-      try {
-        const o = app.onKot(parseKot(buf), buf);
-        console.log(o ? `KOT #${o.id}: ${o.items.length} items` : `Ignored a print that is not a KOT (${buf.length} bytes, kept in captures)`);
-      } catch (e) { console.error('Could not store a KOT:', e.message); }
-    };
-    sock.on('data', d => { chunks.push(d); clearTimeout(idle); idle = setTimeout(flush, 1500); });
-    sock.on('end', flush); sock.on('close', flush);
-    sock.on('error', e => console.error('KOT socket error:', e.message));
-  }).on('error', fail(KOT_PORT, 'KOT listener')).listen(KOT_PORT, () => console.log(`KOT listener on :${KOT_PORT} (captured KOTs can be forwarded to this PC's printer: Settings > Printer Configuration)`));
+  createKotListener(buf => {
+    try { fs.writeFileSync(path.join(captures, `${Date.now()}.bin`), buf); } catch (e) { console.error('Could not keep a copy of a print:', e.message); }   // the order matters more than the copy
+    const o = app.onKot(parseKot(buf), buf), last = app.lastPrint();
+    console.log(o ? `KOT #${o.id}: ${o.items.length} items` : `Ignored a print (${buf.length} bytes, kept in captures)${buf.length >= 8 && last ? ': ' + last.note : ''}`);
+  }, { onError: e => console.error('Could not read a KOT:', e.message) }).on('error', fail(KOT_PORT, 'KOT listener')).listen(KOT_PORT, () => console.log(`KOT listener on :${KOT_PORT} (captured KOTs can be forwarded to this PC's printer: Settings > Printer Configuration)`));
 
   http.createServer((req, res) => app.handle(req, res)).on('error', fail(HTTP_PORT, 'screen page')).listen(HTTP_PORT, () => {
     const ips = screens.lanIps();

@@ -8,7 +8,8 @@ function toText(buf) {
   s = s.replace(/\x1b@/g, '');                       // init
   s = s.replace(/\x1b[\x21-\x7e][\x00-\x7f]?/g, ''); // ESC cmd + 1 param
   s = s.replace(/\x1d[\x21-\x7e][\x00-\x7f]{0,2}/g, ''); // GS cmd (cut, size...)
-  s = s.replace(/[\x00-\x08\x0b-\x0c\x0e-\x1f\x7f]/g, ''); // other control chars
+  s = s.replace(/\x0c/g, '\n');                      // a page break is also a line break
+  s = s.replace(/[\x00-\x08\x0b\x0e-\x1f\x7f]/g, ''); // other control chars
   return s.replace(/\r/g, '\n');
 }
 
@@ -156,4 +157,20 @@ function parseKot(buf) {
   return { kotNo, token: token || kotNo, customer, table, type, items, lines, image: null, unreadable };
 }
 
-module.exports = { isKot, parseKot, decodeSlip, toText, parseColumns };
+// Two KOTs can arrive as one print job, separated by a page break. A page with its own "KOT - N" line starts a new KOT;
+// a page without one is the rest of a long KOT. A single KOT is returned byte for byte.
+const hasKotNo = buf => /^\s*kot\b\s*(?:no\.?)?\s*[-:#.]?\s*\d+\s*$/im.test(toText(buf));
+function splitJobs(buf) {
+  if (!buf.includes(0x0c) || decodeSlip(buf)) return [buf];
+  const parts = [];
+  let start = 0, seen = false;
+  for (let p = 0; p < buf.length;) {
+    const ff = buf.indexOf(0x0c, p), end = ff < 0 ? buf.length : ff + 1, own = hasKotNo(buf.subarray(p, end));
+    if (own && seen) { parts.push(buf.subarray(start, p)); start = p; }
+    seen = seen || own; p = end;
+  }
+  parts.push(buf.subarray(start));
+  return parts;
+}
+
+module.exports = { splitJobs, isKot, parseKot, decodeSlip, toText, parseColumns };

@@ -379,4 +379,15 @@ function pullOrder(db, actor, orderId, mode) {
   });
 }
 
-module.exports = { pullOrder, previousOrders, suggest, createBatch, updateBatch, transition, begin, autoAssign, assignOrder, moveOrder, fillFrom, hints, limits, saveLimits, listBatches, getBatch, dayKey };
+// A dispatched order needs nothing more from the tawa: its dosas leave the batches that have not started. Cooking and finished batches keep their record.
+// Recall puts the order into a batch again.
+function releaseOrder(db, orderId) {
+  return tx(db, () => {
+    const n = Number(run(db, `DELETE FROM batch_allocations WHERE order_item_id IN (SELECT id FROM order_items WHERE order_id = ?)
+      AND batch_id IN (SELECT id FROM batches WHERE status = 'PLANNED')`, Number(orderId)).changes);
+    if (n) dropEmpty(db);
+    return n;
+  });
+}
+
+module.exports = { releaseOrder, pullOrder, previousOrders, suggest, createBatch, updateBatch, transition, begin, autoAssign, assignOrder, moveOrder, fillFrom, hints, limits, saveLimits, listBatches, getBatch, dayKey };

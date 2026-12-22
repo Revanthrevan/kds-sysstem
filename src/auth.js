@@ -33,8 +33,8 @@ function seedUsers(db, env = process.env) {
 }
 
 const attempts = new Map();
-function login(db, name, pin) {
-  const key = String(name);
+function login(db, who, pin) {
+  const name = String(who == null ? '' : who), key = name;
   const a = attempts.get(key) || { n: 0, until: 0 };
   if (Date.now() < a.until) throw new HttpError(429, 'Too many wrong PINs. Wait a minute and try again.');
   const u = get(db, `SELECT * FROM users WHERE name = ? AND active = 1 AND role = 'admin'`, name);
