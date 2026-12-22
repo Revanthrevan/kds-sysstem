@@ -1,0 +1,86 @@
+/* Routing between the board and the settings pages, and the login button. */
+let current = location.hash || '#/';
+let navigating = false;
+
+function show() {
+  const hash = location.hash || '#/';
+  let m = hash.match(/^#\/settings\/(\w+)/);
+  if (m && !SB.canDo('admin')) { location.hash = '#/'; return; }      // Settings are reached only through the admin corner
+  if (!m) SB.endAdmin();                                               // leaving Settings returns to the employee
+  const onSettings = !!m;
+  $('boardView').hidden = onSettings; $('settingsView').hidden = !onSettings;
+  if (onSettings) { $('navBoard').removeAttribute('aria-current'); $('navSettings').setAttribute('aria-current', 'page'); }
+  else { $('navSettings').removeAttribute('aria-current'); $('navBoard').setAttribute('aria-current', 'page'); }
+  document.title = onSettings ? 'Settings · Smash Board' : 'Smash Board';
+  if (onSettings) SB.renderSettings(m[1]); else { SB.reloadProd && SB.reloadProd(); }
+  current = hash;
+}
+
+addEventListener('hashchange', async () => {
+  if (navigating) { navigating = false; return; }
+  const target = location.hash || '#/';
+  if (dirtyGuard.dirty) {
+    navigating = true; location.hash = current;                 // stay put until the person decides
+    if (await SB.confirm({ title: 'Leave without saving?', message: 'Your changes to the template have not been saved.', ok: 'Leave', danger: true })) {
+      dirtyGuard.dirty = false; navigating = true; location.hash = target; show();
+    } else navigating = false;
+    return;
+  }
+  show();
+});
+
+function paintWho() {
+  $('navSettings').hidden = !SB.canDo('admin');
+  $('toolsBtn').hidden = !(SB.perms.menu || SB.perms.tawas || SB.perms.tv) || SB.canDo('admin');
+  bumpAdminIdle();
+}
+SB.refreshState = async () => { try { const st = await SB.api('GET', '/api/state'); SB.perms = st.perms; SB.setColumns && SB.setColumns(st.kds_columns); paintWho(); } catch (e) {} };
+SB.onAuth(() => { paintWho(); if (!$('settingsView').hidden && SB.canDo('admin')) SB.renderSettings((location.hash.match(/^#\/settings\/(\w+)/) || [])[1]); });
+
+// admin access: tap the top-right corner 7 times or more in a row (each tap within 1.5 s of the last), then the admin PIN.
+// More taps never close the PIN box; it stays until Cancel or a correct PIN.
+let taps = 0, lastTap = 0, idleTimer = 0;
+function bumpAdminIdle() { clearTimeout(idleTimer); if (SB.canDo('admin')) idleTimer = setTimeout(() => { location.hash = '#/'; SB.endAdmin(); SB.toast('Admin access ended'); }, 5 * 60 * 1000); }
+addEventListener('pointerdown', () => { if (SB.canDo('admin')) bumpAdminIdle(); }, true);
+$('corner').addEventListener('click', async () => {
+  if (SB.isPinOpen()) return;
+  const now = Date.now(); taps = now - lastTap < 1500 ? taps + 1 : 1; lastTap = now;
+  if (taps < 7) return;
+  taps = 0;
+  try { await SB.login('admin'); location.hash = '#/settings/menu'; } catch (e) { /* cancelled */ }
+});
+
+// employee tools: only what the admin switched on
+$('toolsBtn').addEventListener('click', () => {
+  const E2 = (t, c, ...k) => { const e = h(t, c); k.flat().forEach(x => x != null && e.append(x.nodeType ? x : document.createTextNode(x))); return e; };
+  SB.modal({ title: 'Tools', build: async body => {
+    const st = await SB.api('GET', '/api/state'); SB.perms = st.perms;
+    if (st.perms.menu) { const b = h('button', 'btn', 'Add a dosa to the menu'); b.type = 'button'; b.style.cssText = 'display:block;width:100%;margin-bottom:12px'; b.addEventListener('click', () => SB.addMenuItemDialog('', () => SB.reloadProd && SB.reloadProd())); body.append(b); }
+    if (st.perms.tawas) {
+      const tawas = await SB.api('GET', '/api/tawas'); body.append(h('strong', null, 'Tawas'));
+      for (const t of tawas) { const r = h('div', 'row'); r.style.margin = '6px 0'; const c = h('input'); c.type = 'checkbox'; c.checked = t.active; c.style.cssText = 'width:24px;height:24px';
+        c.addEventListener('change', async () => { try { await SB.api('PUT', `/api/tawas/${t.id}`, { name: t.name, capacity: t.capacity, max_capacity: t.max_capacity, sort: t.sort, active: c.checked }); SB.toast(`${t.name} ${c.checked ? 'on' : 'off'}`); SB.reloadProd && SB.reloadProd(); } catch (e) { c.checked = !c.checked; SB.toast(e.message); } });
+        r.append(c, h('span', null, t.name)); body.append(r); }
+    }
+    if (st.perms.tv) {
+      const d = await SB.api('GET', '/api/display'), ta = h('textarea', 'in'); ta.rows = 4; ta.value = d.messages.join('\n');
+      const save = h('button', 'btn sm', 'Save TV messages'); save.type = 'button'; save.style.marginTop = '8px';
+      save.addEventListener('click', async () => { try { await SB.api('PUT', '/api/display', { messages: ta.value.split('\n').map(x => x.trim()).filter(Boolean) }); SB.toast('TV messages saved'); } catch (e) { SB.toast(e.message); } });
+      const lab = h('div'); lab.style.marginTop = '14px'; lab.append(h('strong', null, 'Messages on the TV (one per line)'), ta, save); body.append(lab);
+    }
+  }, actions: [{ label: 'Close', close: true }] });
+});
+
+async function start() {
+  try { const st = await SB.api('GET', '/api/state'); SB.perms = st.perms; SB.setColumns && SB.setColumns(st.kds_columns); } catch (e) {}
+  paintWho(); show();
+}
+start();
+
+// if this PC's network address changed, the Petpooja printer and the TV point at the old one: say so on every screen
+async function checkIpAlert() {
+  try { const st = await SB.api('GET', '/api/state'), el = $('ipAlert'); SB.perms = st.perms; paintWho(); SB.setColumns && SB.setColumns(st.kds_columns);
+    if (st.build !== SB.BUILD) { el.textContent = 'The program on the kitchen PC is older than this page. Close its black window and double-click start.bat again. Until then some buttons will not work.'; el.hidden = false; }
+    else if (st.ip_alert) { el.textContent = `This PC's network address changed from ${st.ip_alert.from} to ${st.ip_alert.to}. New orders and the TV will not connect until the admin follows Settings > Screens & Connection.`; el.hidden = false; } else el.hidden = true; } catch (e) {}
+}
+checkIpAlert(); setInterval(checkIpAlert, 60000);

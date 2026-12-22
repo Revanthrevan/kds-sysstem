@@ -1,0 +1,518 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Order Status</title>
+<style>
+:root{--bg1:#05080c;--bg2:#0c1722;--blue:#0a84ff;--amber:#ff9f0a;--green:#30d158;--text:#f5f7fa;--dim:rgba(235,245,255,.6)}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden;cursor:none;color:var(--text);-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;text-rendering:optimizeLegibility;
+  font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  background:radial-gradient(120% 90% at 20% 0%,var(--bg2) 0%,var(--bg1) 70%)}
+header{position:fixed;top:0;right:0;left:0;height:10vh;display:flex;align-items:center;justify-content:space-between;padding:0 4vw}
+header h1{font-size:4vh;font-weight:700;letter-spacing:-.01em}
+.right{display:flex;align-items:center;font-size:2.6vh;color:var(--dim)}
+.legend{display:flex;align-items:center}.right>*{margin-left:2.4vw}.legend>*{margin-left:1.6vw}.legend>*:first-child{margin-left:0}
+.legend i{display:inline-block;width:1.4vh;height:1.4vh;border-radius:50%;margin-right:.7vh;vertical-align:middle}
+#clock{font-variant-numeric:tabular-nums;color:var(--text);font-weight:600}
+#conn{display:none;background:rgba(255,69,58,.9);color:#fff;padding:.5vh 1.6vh;border-radius:99px;font-size:2.2vh}
+#conn::before{content:"";display:inline-block;width:1vh;height:1vh;border-radius:50%;background:#fff;margin-right:.9vh;animation:pulse 1.4s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.25}}
+body.stale #grid{opacity:.45;filter:grayscale(.5)}
+#grid{transition:opacity .8s ease,filter .8s ease}
+#wait{display:none;font-size:2.3vh;padding:.7vh 1.8vh;border-radius:99px;background:rgba(255,255,255,.08);color:var(--dim);white-space:nowrap}
+#wait b{color:var(--text);font-weight:600;display:inline-block}
+#snd{font-size:2.2vh}
+#snd.ask{background:var(--blue);color:#fff;padding:.8vh 2vh;border-radius:99px;font-weight:600;box-shadow:0 .6vh 2vh rgba(10,132,255,.4)}
+#stage{position:fixed;left:3vw;right:3vw;top:10vh;bottom:12vh;overflow:hidden;--ft:0px;--fb:0px;
+  -webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 var(--ft),#000 calc(100% - var(--fb)),transparent 100%);mask-image:linear-gradient(to bottom,transparent 0,#000 var(--ft),#000 calc(100% - var(--fb)),transparent 100%)}
+#grid{position:relative;min-height:100%;margin:0 auto;display:flex;flex-wrap:wrap;align-content:center;justify-content:center}
+.card{position:relative;margin:var(--gap);border-radius:calc(var(--u)*.12);
+  background:linear-gradient(160deg,rgba(255,255,255,.1),rgba(255,255,255,0) 60%),#16212e;   /* solid base: looks right even where the TV cannot blur what is behind */
+  border:1px solid rgba(255,255,255,.14);
+  box-shadow:0 .8vh 2.6vh rgba(0,0,0,.55),0 0 calc(var(--u)*.25) rgba(48,209,88,0),0 .15vh .4vh rgba(0,0,0,.4),inset 0 .1vh 0 rgba(255,255,255,.1);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;
+  --c:var(--blue);transition:border-color .7s ease,box-shadow .7s ease,opacity .6s ease;
+  -webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;touch-action:manipulation}   /* continuous (Apple-style) corners where the browser can draw them */
+/* status colours are separate layers that fade in and out, because a gradient background itself cannot be animated */
+.card::before,.card::after{content:"";position:absolute;top:0;left:0;right:0;bottom:0;border-radius:inherit;pointer-events:none;opacity:0;transition:opacity .7s ease}
+.card::before{background:linear-gradient(160deg,rgba(255,159,10,.22),rgba(255,159,10,.05))}
+.card::after{background:linear-gradient(160deg,rgba(48,209,88,.34),rgba(48,209,88,.12))}
+.card.soon::before{opacity:1}
+.card.ready::after{opacity:1}
+.card>*{position:relative;z-index:1}
+.card .ring{position:absolute;top:0;left:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+.ring path{fill:none;stroke-linecap:round;shape-rendering:geometricPrecision}
+.ring .track{stroke:rgba(255,255,255,.1)}
+.ring .bar{stroke:var(--c);stroke-dasharray:1;transition:stroke .7s ease}
+.tok{font-size:calc(var(--u)*.4);font-weight:800;letter-spacing:-.03em;line-height:1;font-variant-numeric:tabular-nums}
+.sub{margin-top:calc(var(--u)*.05);font-size:calc(var(--u)*.105);font-weight:600;color:var(--c);transition:color .7s ease}
+.q{margin-top:calc(var(--u)*.03);font-size:calc(var(--u)*.085);color:var(--dim)}
+.card.soon{--c:var(--amber)}
+.card.later{--c:var(--dim);opacity:.62}
+.card.ready{--c:var(--green);border-color:rgba(48,209,88,.45);box-shadow:0 .8vh 2.6vh rgba(0,0,0,.5),0 0 calc(var(--u)*.25) rgba(48,209,88,.35),0 .15vh .4vh rgba(0,0,0,.4),inset 0 .1vh 0 rgba(255,255,255,.1)}
+#track{position:fixed;right:1vw;top:22vh;height:56vh;width:.7vh;border-radius:99px;background:rgba(255,255,255,.12);display:none}
+#track i{position:absolute;left:0;right:0;border-radius:99px;background:rgba(255,255,255,.8)}
+#empty{position:absolute;top:0;right:0;bottom:0;left:0;display:flex;align-items:center;justify-content:center;text-align:center}
+.hello .g{font-size:3vh;font-weight:600;letter-spacing:.2em;text-transform:uppercase;color:var(--dim)}
+.hello{display:flex;flex-direction:column;align-items:center}
+/* Brand name, made to be read from across the room: big, extra-bold, PURE WHITE text with a soft glow - that part works on every screen.
+   On top sits a copy of the name whose letters are filled with a moving azure sheen (a soft slanted pattern drifting left -> right, one exact period per loop = seamless,
+   with a slow sway for the ripple). If a TV browser cannot draw the sheen, the white name simply stays - it can never disappear.
+   Behind it a calm aurora glow drifts in a closed circle (transform only). The letters never move, blink, pop or scale. */
+.hello .g{font-size:3.4vh;color:rgba(235,245,255,.82)}
+.hello .n{position:relative;isolation:isolate;display:block;max-width:100%;margin:1.4vh 0 2.2vh;padding:.08em 0 .14em;font-size:13vh;font-weight:800;letter-spacing:-.025em;line-height:1.05;text-align:center;
+  color:#fff;text-shadow:0 0 .22em rgba(100,180,255,.55),0 .03em .1em rgba(0,0,0,.55)}
+.hello .n::after{content:attr(data-t);position:absolute;top:0;right:0;bottom:0;left:0;padding:.08em 0 .14em;box-sizing:border-box;pointer-events:none;text-shadow:none;
+  background-image:repeating-linear-gradient(108deg,rgba(52,160,255,0.000) 0.000em,rgba(52,160,255,0.132) 0.375em,rgba(52,160,255,0.450) 0.750em,rgba(52,160,255,0.768) 1.125em,rgba(52,160,255,0.900) 1.500em,rgba(52,160,255,0.768) 1.875em,rgba(52,160,255,0.450) 2.250em,rgba(52,160,255,0.132) 2.625em,rgba(52,160,255,0.000) 3.000em);background-size:calc(100% + 12em) 220%;background-repeat:no-repeat;background-position:-7.5em 0;
+  -webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent;
+  animation:waveX 8s linear infinite,waveY 3.2s ease-in-out infinite alternate}
+@keyframes waveX{from{background-position-x:-7.5em}to{background-position-x:-4.346em}}
+@keyframes waveY{from{background-position-y:0%}to{background-position-y:100%}}
+.hello .n::before{content:"";position:absolute;z-index:-1;top:-45%;bottom:-45%;left:-14%;right:-14%;pointer-events:none;will-change:transform;
+  background:radial-gradient(38% 52% at 24% 52%,rgba(10,132,255,.34),rgba(10,132,255,0) 70%),radial-gradient(34% 48% at 72% 44%,rgba(94,92,230,.28),rgba(94,92,230,0) 70%),radial-gradient(30% 44% at 50% 66%,rgba(100,210,255,.24),rgba(100,210,255,0) 70%);
+  animation:aurora 16s ease-in-out infinite}
+@keyframes aurora{0%,100%{transform:translate3d(-4%,-2%,0)}25%{transform:translate3d(4%,-4%,0)}50%{transform:translate3d(5%,3%,0)}75%{transform:translate3d(-3%,4%,0)}}
+.hello .p{font-size:3.6vh;color:rgba(235,245,255,.78)}
+header,#banner{animation:drift 480s ease-in-out infinite alternate}
+@keyframes drift{from{transform:translate(0,0)}to{transform:translate(.6vh,.45vh)}}
+#banner{position:fixed;left:3vw;right:3vw;bottom:2vh;height:8vh;border-radius:99px;overflow:hidden;display:none;align-items:center;opacity:0;transition:opacity .6s ease;
+  -webkit-clip-path:inset(0 round 99px);clip-path:inset(0 round 99px);isolation:isolate;   /* clip-path keeps Safari/TV browsers from letting text escape the curve */
+  background:rgba(40,52,68,.92);border:1px solid rgba(255,255,255,.12);box-shadow:0 .6vh 2vh rgba(0,0,0,.45)}
+#banner.show{opacity:1}
+#mw{position:absolute;top:0;bottom:0;left:4vh;right:4vh;overflow:hidden;   /* the text window sits inside the curved ends; its edges fade softly */
+  -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 3vh,#000 calc(100% - 3vh),transparent 100%);mask-image:linear-gradient(90deg,transparent 0,#000 3vh,#000 calc(100% - 3vh),transparent 100%)}
+.msg{position:absolute;top:0;right:0;bottom:0;left:0;display:flex;align-items:center;justify-content:center;text-align:center;font-size:3.4vh;font-weight:600;line-height:1.1;white-space:nowrap;
+  opacity:0;transform:translateY(60%) scale(.96)}
+/* the new note rises in with a small spring overshoot while the old one lifts away at the same time: no empty moment in between */
+.msg.in{opacity:1;transform:none;transition:transform .85s cubic-bezier(.2,1.3,.3,1),opacity .45s ease-out}
+.msg.out{opacity:0;transform:translateY(-60%) scale(.96);transition:transform .55s cubic-bezier(.4,0,.7,.2),opacity .35s ease-in}
+#unlock{position:fixed;left:50%;top:1.6vh;transform:translateX(-50%);background:rgba(10,132,255,.95);color:#fff;padding:1.6vh 3vh;border-radius:99px;font-size:2.8vh;font-weight:600;display:none;box-shadow:0 1vh 4vh rgba(0,0,0,.5)}
+@media (prefers-reduced-motion:reduce){#empty,header,#banner,#conn::before{animation:none}.msg.in,.msg.out{transition:opacity .3s;transform:none}.card::before,.card::after{transition:opacity .2s}}
+</style></head><body>
+<header><h1 id="outlet">Your orders</h1>
+  <div class="right"><span id="wait"><span>New order wait</span> <b id="waitv"></b></span><div class="legend" id="legend"><span><i style="background:var(--blue)"></i>Preparing</span><span><i style="background:var(--amber)"></i>Almost ready</span><span><i style="background:var(--green)"></i>Ready</span></div>
+  <span id="conn">Reconnecting…</span><span id="snd"></span><span id="clock"></span></div></header>
+<div id="stage"><div id="grid"></div></div>
+<div id="track"><i></i></div>
+<div id="banner"><div id="mw"><div class="msg" id="msgA"></div><div class="msg" id="msgB"></div></div></div>
+<div id="unlock">Press OK on the TV remote to hear announcements</div>
+<div id="live" aria-live="polite" style="position:absolute;left:-9999px"></div>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const MIN = 60000;
+let lastOrders = [];
+let cfg = { messages: [], banner_seconds: 8, columns: 5, rows: 4, scroll_row_seconds: 6, scroll_pause_seconds: 3, show_wait: true, voice: { enabled: false, on_ready: false, rate: 0.8 } };
+let offset = 0;                                  // server clock minus this TV's clock
+const nowS = () => Date.now() + offset;
+const cards = new Map();                         // id -> {el, bar, track, eta, etaDisp, received, state, ...}
+let known = null;                                // id -> state, filled by the first load (nothing is announced for it)
+let cardW = 0, cardH = 0;
+
+/* ---------- layout: a fixed number of columns and visible rows; further rows scroll ---------- */
+let cols = 5, rowsVis = 4, rowH = 200;
+// The configured columns x rows is the most numbers one screen shows. With fewer orders the cards grow to use the screen (large, centred, easy to read
+// from across the room): the arrangement with the biggest cards is chosen. Cards stay landscape-ish and never grow past a sensible size.
+function layout() {
+  const st = $('stage'), W = st.clientWidth, H = st.clientHeight, n = lastOrders.length;
+  const maxC = Math.max(2, Math.min(8, +cfg.columns || 5)), maxR = Math.max(1, Math.min(8, +cfg.rows || 4));
+  let c = maxC, r = maxR;
+  if (n > 0 && n < maxC * maxR) {
+    let best = null;
+    for (let cc = 1; cc <= maxC; cc++) {
+      const rr = Math.ceil(n / cc); if (rr > maxR) continue;
+      const u = Math.min(W / cc, H / rr * 1.3);
+      if (!best || u > best.u + 1) best = { cc, rr, u };
+    }
+    if (best) { c = best.cc; r = best.rr; }
+  }
+  cols = c; rowsVis = r;
+  const gap = Math.round(Math.min(W / c, H / r) * .05);
+  let w = Math.floor(W / c - 2 * gap), h = Math.floor(H / r - 2 * gap);
+  if (n > 0 && n < maxC * maxR) {                               // few orders: keep the card landscape and not enormous
+    w = Math.min(w, Math.round(W * .3)); h = Math.min(h, Math.round(w / 1.15), Math.round(H * .55));
+  }
+  cardW = w; cardH = h; rowH = cardH + 2 * gap;
+  const g = $('grid'); g.style.setProperty('--u', Math.min(cardW, cardH * 1.3) + 'px'); g.style.setProperty('--gap', gap + 'px');
+  g.style.width = cols * (cardW + 2 * gap) + 'px';        // exactly this many numbers per row
+  for (const card of cards.values()) sizeCard(card);
+}
+// Rounded rectangle with plain circular corners: exactly the shape CSS border-radius draws, so the ring always sits on the card's edge.
+// Starts at the top middle and runs clockwise, so the progress ring fills from the top.
+function rrect(w, h, r) {
+  r = Math.max(1, Math.min(r, w / 2, h / 2)); const f = n => +n.toFixed(3);
+  return `M${f(w / 2)} 0H${f(w - r)}a${f(r)} ${f(r)} 0 0 1 ${f(r)} ${f(r)}V${f(h - r)}a${f(r)} ${f(r)} 0 0 1 ${-f(r)} ${f(r)}H${f(r)}a${f(r)} ${f(r)} 0 0 1 ${-f(r)} ${-f(r)}V${f(r)}a${f(r)} ${f(r)} 0 0 1 ${f(r)} ${-f(r)}H${f(w / 2)}`;
+}
+function sizeCard(c) {
+  const sw = Math.max(3, Math.round(Math.min(cardW, cardH * 1.3) * .022)), r = Math.min(cardW, cardH) * .16;
+  c.el.style.width = cardW + 'px'; c.el.style.height = cardH + 'px'; c.el.style.borderRadius = r + 'px';
+  const svg = c.el.querySelector('svg'); svg.setAttribute('viewBox', `0 0 ${cardW - 2} ${cardH - 2}`);          // the svg fills the card inside its 1px border
+  const d = rrect(cardW - 2 - sw, cardH - 2 - sw, r - 1 - sw / 2);
+  for (const path of svg.querySelectorAll('path')) { path.setAttribute('d', d); path.setAttribute('transform', `translate(${sw / 2} ${sw / 2})`); path.setAttribute('stroke-width', sw); }
+}
+
+/* ---------- springs: every card has a small physical model (position x, y and size s) ----------
+   Damped spring with damping ratio 0.8: it settles fast with a small overshoot (about 1.5%). Because the state (position AND speed) lives on the card,
+   anything that happens mid-motion (a card moves again, a status changes, a finger presses) continues from where the card is, at the speed it has:
+   nothing restarts, nothing jumps. Runs from the same animation frame as the rest, so it also works on TV browsers without the Web Animations API. */
+const ZETA = .8, RESP = .5, PRESS = -.045;       // damping ratio, response time (s) of a move, scale of a pressed card
+const newSp = () => ({ x: { p: 0, v: 0 }, y: { p: 0, v: 0 }, s: { p: 0, v: 0 } });
+function paintSp(c) {
+  const q = c.sp, moving = c.press || Math.abs(q.x.p) > .05 || Math.abs(q.y.p) > .05 || Math.abs(q.s.p) > .0004 || Math.abs(q.x.v) > .5 || Math.abs(q.y.v) > .5 || Math.abs(q.s.v) > .004;
+  if (!moving) { q.x.p = q.y.p = q.s.p = q.x.v = q.y.v = q.s.v = 0; if (c.moving) { c.el.style.transform = ''; c.moving = false; } return; }
+  c.moving = true; c.el.style.transform = `translate3d(${q.x.p.toFixed(2)}px,${q.y.p.toFixed(2)}px,0) scale(${(1 + q.s.p).toFixed(4)})`;
+}
+function stepSp(c, dt) {
+  if (!c.moving && !c.press) return;
+  const w = 2 * Math.PI / (c.press ? .14 : RESP), k = w * w, d = 2 * ZETA * w; let t = dt / 1000;
+  while (t > 0) {
+    const h = Math.min(t, .008); t -= h;
+    for (const a of ['x', 'y', 's']) { const m = c.sp[a], tg = a === 's' && c.press ? PRESS : 0; m.v += (-k * (m.p - tg) - d * m.v) * h; m.p += m.v * h; }
+  }
+  paintSp(c);
+}
+const kick = (c, v) => { if (calmMotion()) return; c.sp.s.v += v; c.moving = true; };       // a push on the size: the card pops and settles (status changed, number called)
+
+/* ---------- cards ---------- */
+function makeCard(o) {
+  const el = document.createElement('div'); el.className = 'card';
+  el.innerHTML = '<svg class="ring" xmlns="http://www.w3.org/2000/svg"><path class="track" pathLength="1"/><path class="bar" pathLength="1"/></svg><div class="tok"></div><div class="sub"></div><div class="q"></div>';
+  el.querySelector('.tok').textContent = o.label;
+  const c = { el, bar: el.querySelector('.bar'), sub: el.querySelector('.sub'), q: el.querySelector('.q'), id: o.id, lastSub: '', lastQ: '', etaDisp: 0, eta: 0, sp: newSp(), press: false, moving: false };
+  sizeCard(c); $('grid').append(el);
+  // press feedback: the card shrinks in the very same frame as the touch (no waiting for the next animation frame), then springs back
+  const down = () => { c.press = true; c.sp.s.p = Math.min(c.sp.s.p, PRESS * .8); c.moving = true; if (!calmMotion()) paintSp(c); }, up = () => { c.press = false; };
+  el.addEventListener('pointerdown', down); el.addEventListener('touchstart', down, { passive: true }); el.addEventListener('mousedown', down);
+  ['pointerup', 'pointercancel', 'pointerleave', 'touchend', 'touchcancel', 'mouseup', 'mouseleave'].forEach(n => el.addEventListener(n, up));
+  if (!calmMotion()) { c.sp.s.p = -.26; c.moving = true; el.style.opacity = '0'; requestAnimationFrame(() => { el.style.transition = 'opacity .35s ease-out,border-color .7s ease,box-shadow .7s ease'; el.style.opacity = ''; setTimeout(() => { el.style.transition = ''; }, 450); }); paintSp(c); }   // grows in from 74% with the spring's small overshoot
+  return c;
+}
+
+function apply(data) {
+  offset = data.now - Date.now();
+  if (data.boot) { if (bootId && bootId !== data.boot) setTimeout(() => location.reload(), 1500); bootId = data.boot; }   // the program was updated or restarted: load the new page
+  waitMin = data.wait_minutes == null ? null : data.wait_minutes; paintWait();
+  const orders = lastOrders = data.orders;
+  const ids = new Set(orders.map(o => o.id));
+  const centre = r => ({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
+  const before = new Map([...cards].map(([id, c]) => [id, c.el.getBoundingClientRect()]));     // where each card is on screen right now, spring offset included
+  const sr = $('stage').getBoundingClientRect();
+  for (const [id, c] of cards) if (!ids.has(id)) { fadeOut(c.el, before.get(id), sr); c.el.remove(); cards.delete(id); }
+  layout();
+  const turned = [];                                                           // numbers that turned ready in this update
+  for (const o of orders) {
+    let c = cards.get(o.id);
+    if (!c) { c = makeCard(o); cards.set(o.id, c); }
+    c.state = o.state; c.received = o.received_at; c.ahead = o.ahead; c.dosas = o.dosas;
+    if (o.state === 'preparing') { c.eta = o.eta; if (!c.etaDisp) c.etaDisp = o.eta; }
+    if (known && known.get(o.id) === 'preparing' && o.state === 'ready') turned.push(c);
+    if (o.state !== 'ready') { c.wasReady = false; c.readyAt = 0; }
+  }
+  const t0 = performance.now();
+  turned.forEach((c, i) => { c.readyAt = t0 + Math.min(i * 140, 1600); c.celebrate = true; });   // several at once ripple across the screen, left to right
+  known = new Map(orders.map(o => [o.id, o.state]));
+  const g = $('grid'), keepHello = $('empty');                              // the welcome screen stays put (no replay) while nothing changes
+  const kids = [...orders.map(o => cards.get(o.id).el), ...(orders.length ? [] : [hello(keepHello)])];
+  // never re-insert the welcome block when it is already the only child: re-inserting restarts its shine animation (a visible jump on every refresh)
+  if (!(kids.length === 1 && kids[0] === keepHello && g.children.length === 1 && g.firstChild === keepHello)) { if (g.replaceChildren) g.replaceChildren(...kids); else { while (g.firstChild) g.removeChild(g.firstChild); kids.forEach(k => g.appendChild(k)); } }   // older TV browsers have no replaceChildren
+  if (!calmMotion()) for (const [id, c] of cards) {                         // neighbours glide into the gap: the spring offset becomes "old place minus new place" and keeps its speed
+    const b = before.get(id); if (!b) continue;
+    c.el.style.transform = ''; const a = c.el.getBoundingClientRect(), cb = centre(b), ca = centre(a);
+    c.sp.x.p = cb.x - ca.x; c.sp.y.p = cb.y - ca.y; c.moving = true; paintSp(c);       // measured without the spring so the new layout spot is exact; then painted again at once
+  }
+  if (turned.length) showCard(turned[0].id, 8000);                          // the first number that just turned ready is brought into view
+}
+
+
+/* ---------- welcome screen, wait chip, leaving cards, big "ready" number ---------- */
+let bootId = null, waitMin = null, waitShown = '';
+const swap = (el, ms = 450) => { if (!calmMotion() && el.animate) el.animate([{ opacity: 0, transform: 'translateY(35%)' }, { opacity: 1, transform: 'none' }], { duration: ms, easing: 'cubic-bezier(.2,.9,.3,1)' }); };
+function hello(existing) {
+  const hr = new Date().getHours(), greet = hr < 5 ? 'Welcome' : hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : hr < 22 ? 'Good evening' : 'Welcome';
+  const d = existing || Object.assign(document.createElement('div'), { id: 'empty', innerHTML: '<div class="hello"><div class="g"></div><div class="n"></div><div class="p">Your number appears here as soon as your order is placed</div></div>' });
+  const g = d.querySelector('.g'), n = d.querySelector('.n'), name = $('outlet').textContent;
+  if (g.textContent !== greet) g.textContent = greet; if (n.textContent !== name) { n.textContent = name; n.setAttribute('data-t', name); }
+  return d;
+}
+function paintWait() {
+  const el = $('wait'), on = cfg.show_wait !== false && waitMin != null;
+  el.style.display = on ? 'inline-block' : 'none'; if (!on) return;
+  const t = `about ${waitMin} min`, v = $('waitv');
+  if (t !== waitShown) { v.textContent = t; if (waitShown) swap(v); waitShown = t; }
+}
+// a dispatched card dissolves where it was, while its neighbours glide into the gap
+function fadeOut(el, b, sr) {
+  if (calmMotion() || !b || !el.animate || b.top < sr.top || b.bottom > sr.bottom) return;
+  const ghost = el.cloneNode(true); ghost.className = el.className.replace(/\b(enter|flash)\b/g, '').trim(); ghost.style.cssText += `;position:fixed;left:${b.left}px;top:${b.top}px;margin:0;pointer-events:none;z-index:5`;
+  ghost.style.setProperty('--u', $('grid').style.getPropertyValue('--u'));
+  document.body.append(ghost);
+  const a = ghost.animate([{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(.9)' }], { duration: 500, easing: 'ease-in', fill: 'forwards' });
+  a.onfinish = a.oncancel = () => ghost.remove();
+}
+const byNum = (x, y) => String(x).localeCompare(String(y), undefined, { numeric: true });
+
+/* ---------- auto-scroll: slowly down, a pause, quickly back up, a pause ---------- */
+// pos is how far the grid is moved up. Everything is one small state machine run from the animation frame.
+// Rubber band, like a list that is pulled past its end on an iPhone: at the bottom and at the top the content stretches a little
+// beyond the edge (slowing as it stretches, like resistance), then a critically damped spring pulls it back into alignment. str is that stretch in px.
+let pos = 0, str = 0, sc = { mode: 'pause', t0: performance.now(), dur: 3000, next: 'down', from: 0, to: 0 };
+const stretchMax = () => Math.max(24, Math.min(110, rowH * 0.34)), PULL_MS = 750, SPRING_W = 2 * Math.PI / 1.05, UP_END_V = 0.1;   // UP_END_V: px per ms the glide up still has when it meets the top
+// pull: stretch 0 -> L, starting with the speed the content already had (no jerk) and finishing at rest. s0 = start speed in units of L per PULL_MS
+const pullShape = (p, s0) => s0 * p + (3 - 2 * s0) * p * p + (s0 - 2) * p * p * p;
+// the glide up: starts from rest, ends moving at speed vEnd so that it flows into the stretch at the top
+const glideShape = (p, s) => (3 - s) * p * p + (s - 2) * p * p * p;
+function edge(dir, v, now, next) {
+  if (calmMotion()) { pauseThen(next, Math.max(1, +cfg.scroll_pause_seconds || 3) * 1000, now); return; }
+  sc = { mode: 'pull', dir, t0: now, v, next };
+}
+const ease = p => p < .5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;      // slow start, slow finish
+const calmMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+function pauseThen(next, ms, now) { sc = { mode: 'pause', t0: now, dur: ms, next }; }
+function tween(mode, to, dur, now, after, afterMs) { sc = { mode, t0: now, dur: calmMotion() ? 1 : dur, from: pos, to, after, afterMs }; }
+function scrollInfo() { const H = $('stage').clientHeight; return { H, max: Math.max(0, $('grid').offsetHeight - H) }; }
+// bring one number fully into view (smoothly), keep it there for a while, then carry on
+function showCard(id, holdMs) {
+  const idx = lastOrders.findIndex(o => o.id === id); if (idx < 0) return;
+  const { H, max } = scrollInfo(); if (max < 2) return;
+  const top = Math.floor(idx / cols) * rowH, now = performance.now();
+  const target = Math.min(max, Math.max(0, top - (H - rowH) / 2));
+  const visible = top >= pos - 1 && top + rowH <= pos + H + 1;
+  if (visible) { pauseThen(pos >= max - 1 ? 'up' : 'down', holdMs, now); return; }
+  tween('goto', target, 900, now, target >= max - 1 ? 'up' : 'down', holdMs);
+}
+function stepScroll(now, dt) {
+  const { H, max } = scrollInfo(), cfgPause = Math.max(1, +cfg.scroll_pause_seconds || 3) * 1000;
+  if (max < 2) { pos = 0; sc = { mode: 'pause', t0: now, dur: cfgPause, next: 'down' }; }
+  else {
+    if (pos > max) pos = max;
+    const speed = rowH / (Math.max(2, +cfg.scroll_row_seconds || 6) * 1000), L = stretchMax();
+    if (sc.mode === 'pause') { if (now - sc.t0 >= sc.dur) { if (sc.next === 'up') tween('up', 0, Math.min(2200, 900 + (pos / rowH) * 120), now, 'down', cfgPause); else sc = { mode: 'down' }; } }
+    else if (sc.mode === 'down') {
+      pos += speed * dt;                                                          // about one row every few seconds
+      if (pos >= max) { pos = max; edge(1, speed, now, 'up'); }                   // reached the bottom: stretch, spring back, rest
+    } else if (sc.mode === 'pull') {                                              // dragged past the end: slows as it stretches
+      const p = Math.min(1, (now - sc.t0) / PULL_MS); str = sc.dir * L * pullShape(p, Math.min(3, sc.v * PULL_MS / L));
+      if (p >= 1) sc = { mode: 'release', dir: sc.dir, t0: now, next: sc.next };
+    } else if (sc.mode === 'release') {                                           // let go: critically damped spring, no wobble, back into alignment
+      const t = (now - sc.t0) / 1000, x = L * (1 + SPRING_W * t) * Math.exp(-SPRING_W * t); str = sc.dir * x;
+      if (x < 0.25) { str = 0; pauseThen(sc.next, cfgPause, now); }
+    } else if (sc.mode === 'up') {                                                // quick glide up, still moving when it meets the top
+      const p = Math.min(1, (now - sc.t0) / sc.dur), dist = Math.max(1, sc.from - sc.to);
+      pos = sc.from + (sc.to - sc.from) * (calmMotion() ? ease(p) : glideShape(p, Math.min(2.9, UP_END_V * sc.dur / dist)));
+      if (p >= 1) { pos = sc.to; edge(-1, UP_END_V, now, 'down'); }
+    } else {                                                                      // 'goto': bring a number into view
+      const p = Math.min(1, (now - sc.t0) / sc.dur); pos = sc.from + (sc.to - sc.from) * ease(p);
+      if (p >= 1) { pos = sc.to; pauseThen(sc.after, sc.afterMs || cfgPause, now); }
+    }
+    if (sc.mode !== 'pull' && sc.mode !== 'release') { str *= Math.exp(-dt / 140); if (Math.abs(str) < 0.2) str = 0; }   // a stretch cut short (a number was called) melts away
+  }
+  if (max < 2) str = 0;
+  const dpr = window.devicePixelRatio || 1;
+  $('grid').style.transform = `translate3d(0,${(Math.round(-(pos + str) * dpr) / dpr).toFixed(3)}px,0)`;   // whole device pixels: text stays sharp
+  const st = $('stage').style, fade = Math.round(H * .045) + 'px';
+  st.setProperty('--ft', pos > 2 ? fade : '0px'); st.setProperty('--fb', pos < max - 2 ? fade : '0px');
+  const tr = $('track'); tr.style.display = max > 2 ? 'block' : 'none';
+  if (max > 2) { const tot = max + H, th = $('track'), i = th.firstChild; i.style.height = (H / tot * 100) + '%'; i.style.top = (pos / tot * 100) + '%'; }
+}
+
+/* ---------- ring and labels, every frame ---------- */
+let lastT = performance.now();
+function frame(t) {
+  const dt = Math.min(t - lastT, 100); lastT = t; const now = nowS(), k = 1 - Math.exp(-dt / 2500);
+  stepScroll(t, dt);
+  for (const c of cards.values()) {
+    const isReady = c.state === 'ready' && t >= (c.readyAt || 0);            // a card turns ready at its own moment so a group ripples
+    if (isReady && !c.wasReady) { c.wasReady = true; if (c.celebrate) { c.celebrate = false; kick(c, 1.7); } }
+    stepSp(c, dt);
+    let frac, sub, q, cls = 'card', tag = 'prep';
+    if (c.state === 'later') { frac = 0.04; sub = 'On hold'; q = 'Ask at the counter when you are ready'; cls += ' later'; tag = 'later'; }   // the customer asked to wait: no countdown
+    else if (isReady) { frac = 1; sub = 'Ready'; q = 'Please collect'; cls += ' ready'; tag = 'ready'; }
+    else {
+      c.etaDisp += (c.eta - c.etaDisp) * k;                       // the estimate glides to a new value instead of jumping
+      const rem = Math.max(c.etaDisp - now, 0.2 * MIN), total = Math.max(c.etaDisp - c.received, MIN);
+      frac = Math.min(1, Math.max(0.04, rem / total));            // never empty, never "overdue"
+      const mins = Math.ceil(rem / MIN);
+      sub = rem <= 0.9 * MIN ? 'Almost ready' : `about ${mins} min`;
+      q = c.ahead > 0 ? `${c.ahead} dosa${c.ahead === 1 ? '' : 's'} ahead` : 'Being prepared now';
+      if (rem <= 2 * MIN) { cls += ' soon'; tag = 'soon'; }
+    }
+    if (c.tag && c.tag !== tag && tag === 'soon') kick(c, .7);       // Preparing -> Almost ready: a gentle nudge while the colour fades
+    c.tag = tag;
+    if (c.el.className !== cls) c.el.className = cls;
+    c.fd = c.fd == null ? frac : c.fd + (frac - c.fd) * (1 - Math.exp(-dt / (isReady ? 260 : 450)));   // the ring glides to full when the order is ready
+    c.bar.setAttribute('stroke-dashoffset', (1 - c.fd).toFixed(4));
+    if (sub !== c.lastSub) { c.sub.textContent = sub; if (c.lastSub) swap(c.sub); c.lastSub = sub; }
+    if (q !== c.lastQ) { c.q.textContent = q; if (c.lastQ) swap(c.q, 350); c.lastQ = q; }
+  }
+  requestAnimationFrame(frame);
+}
+
+/* ---------- voice ---------- */
+const synth = window.speechSynthesis, canSpeak = !!(synth && window.SpeechSynthesisUtterance);
+let unlocked = false, voices = [], srvVoice = false, sndEl = null, held = [], unlockT = null;   // srvVoice: this TV cannot speak, so the kitchen PC makes the sound file for it
+const canTalk = () => canSpeak || srvVoice;
+const SILENT = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
+const loadVoices = () => { voices = canSpeak ? synth.getVoices() : []; };
+if (canSpeak) { loadVoices(); synth.onvoiceschanged = loadVoices; }
+const FEMALE = /female|woman|zira|samantha|heera|veena|priya|lekha|kalpana|susan|karen|moira|tessa|fiona|hazel|swara|neerja|aria|jenny/i, MALE = /(^|\W)male|david|mark|ravi|hemant|rishi|prabhat|james|daniel|alex|fred|george|guy|ryan|christopher/i;
+function pickVoice(v) {
+  const lang = (v.lang || 'en-IN').toLowerCase(), base = lang.split('-')[0];
+  const inLang = voices.filter(x => x.lang && x.lang.toLowerCase().startsWith(base));
+  const rx = v.gender === 'male' ? MALE : FEMALE;
+  const exact = inLang.filter(x => x.lang.toLowerCase() === lang);
+  return exact.find(x => rx.test(x.name)) || inLang.find(x => rx.test(x.name)) || exact[0] || inLang[0] || null;
+}
+function chime() {                                  // loud three-note bell: bright triangle tone + octave overtone, limited by a compressor so it is full volume without crackle
+  try { const A = window.AudioContext || window.webkitAudioContext; if (!A) return; const ctx = chime.ctx || (chime.ctx = new A()); if (ctx.state === 'suspended' && ctx.resume) ctx.resume();
+    if (!chime.out) { const c = ctx.createDynamicsCompressor(); c.threshold.value = -10; c.knee.value = 8; c.ratio.value = 6; c.attack.value = .002; c.release.value = .2;
+      const m = ctx.createGain(); m.gain.value = 1.6; m.connect(c); c.connect(ctx.destination); chime.out = m; }
+    [[784, 0], [988, .3], [1319, .6]].forEach(([f, d]) => [[f, 'triangle', 1], [f * 2, 'sine', .35]].forEach(([fr, type, mul]) => {
+      const o = ctx.createOscillator(), g = ctx.createGain(); o.type = type; o.frequency.value = fr; o.connect(g); g.connect(chime.out);
+      const t = ctx.currentTime + d; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.9 * mul, t + .015); g.gain.exponentialRampToValueAtTime(.001, t + 1.1); o.start(t); o.stop(t + 1.15); })); } catch (e) {}
+}
+/* ---------- spoken announcements ----------
+   The kitchen PC decides the sentence, the voice settings and the START TIME (about 120 ms after the press) and sends them to every TV at once.
+   A TV only schedules it: its clock is aligned with the kitchen PC's (see offset), so all TVs start together, say the same words, and nobody waits for a
+   gathering delay. Numbers pressed while a sentence is being said are put together by the kitchen PC into the next sentence. */
+const sq = [], seenSpeak = new Set();                // sentences waiting for their start time (or for this TV to finish the one before)
+let speaking = false, startT = null;
+function onSpeak(ev) {
+  const key = ev.t + ':' + ev.seq; if (seenSpeak.has(key)) return; seenSpeak.add(key); if (seenSpeak.size > 60) seenSpeak.delete(seenSpeak.values().next().value);
+  $('live').textContent = `Token ${ev.labels.join(', ')} is ready`;
+  if (!(cfg.voice || {}).enabled) return;
+  if (!unlocked) {                                     // this TV has not been given its one OK press yet: keep the sentence and say it right after the press
+    held = held.filter(h => Date.now() - h.t < 90000); held.push({ ev, t: Date.now() });
+    $('unlock').style.display = 'block'; clearTimeout(unlockT); unlockT = setTimeout(() => { $('unlock').style.display = 'none'; }, 20000); return;
+  }
+  queueSpeak(ev);
+}
+function queueSpeak(ev) {
+  if (!canTalk()) { setTimeout(chime, Math.max(0, ev.at - nowS())); return; }   // no voice possible on this TV: at least ring the bell, at the same moment
+  if (!canSpeak) fetchVoice(ev).catch(() => {});       // the sound file is made now, so it is ready at the start time
+  sq.push(ev); pump();
+}
+function pump() {
+  clearTimeout(startT); startT = null;
+  if (speaking || !sq.length) return;
+  const wait = sq[0].at - nowS();
+  if (wait < -20000) { sq.shift(); return pump(); }    // far too old to be useful
+  if (wait > 4) { startT = setTimeout(pump, wait); return; }
+  speakNow(sq.shift());
+}
+const voiceFiles = new Map();                        // sentence -> sound file already downloaded from the kitchen PC
+function fetchVoice(ev) {
+  const key = ev.text + '|' + ev.g + '|' + ev.l + '|' + ev.r; if (voiceFiles.has(key)) return voiceFiles.get(key);
+  const ac = window.AbortController ? new AbortController() : null, to = setTimeout(() => ac && ac.abort(), 40000);
+  const pr = fetch('/api/speech?text=' + encodeURIComponent(ev.text) + '&g=' + ev.g + '&l=' + encodeURIComponent(ev.l) + '&r=' + ev.r, ac ? { signal: ac.signal } : {})
+    .then(async r => { if (!r.ok) { let m = ''; try { m = (await r.json()).error; } catch (e) {} throw new Error(m || ('voice file error ' + r.status)); } return URL.createObjectURL(await r.blob()); })
+    .finally(() => clearTimeout(to));
+  pr.catch(() => voiceFiles.delete(key)); voiceFiles.set(key, pr);
+  if (voiceFiles.size > 40) voiceFiles.delete(voiceFiles.keys().next().value);
+  return pr;
+}
+let sndMsgT = null;
+function sndNote(t) { $('snd').textContent = t; $('snd').className = ''; clearTimeout(sndMsgT); sndMsgT = setTimeout(paintSnd, 8000); }   // show a short reason on the TV instead of failing silently
+function speakNow(ev) {
+  speaking = true; let started = false, finished = false;
+  const finish = () => { if (finished) return; finished = true; clearTimeout(wd); speaking = false; setTimeout(pump, 30); };
+  // the browser accepted the sentence but never spoke it: sound is blocked, so ask for one more press of OK instead of staying silent
+  const relock = () => { if (finished) return; finished = true; clearTimeout(wd); try { synth && synth.cancel(); } catch (e) {} try { sndEl && sndEl.pause(); } catch (e) {} speaking = false; sq.length = 0; unlocked = false; paintSnd(); };
+  const wd = setTimeout(() => { if (!started) relock(); }, canSpeak ? 7000 : 45000);
+  if (!canSpeak) {
+    if (!sndEl) { sndNote('Press OK again to turn on voice'); relock(); return; }
+    fetchVoice(ev).then(url => {
+      if (finished) return;
+      sndEl.onplaying = () => { started = true; }; sndEl.onended = finish; sndEl.onerror = () => { sndNote('Voice file could not be played'); finish(); };
+      sndEl.src = url; sndEl.volume = 1; sndEl.muted = false;
+      const pr = sndEl.play(); if (pr && pr.catch) pr.catch(err => { if (err && err.name === 'NotAllowedError') { sndNote('Press OK to turn on voice'); relock(); } else { sndNote('Voice could not be played'); finish(); } });
+    }, err => { sndNote('Voice failed: ' + String(err && err.message || 'no answer from the kitchen PC').slice(0, 90)); finish(); });
+    return;
+  }
+  const v = { gender: ev.g, lang: ev.l }, u = new SpeechSynthesisUtterance(ev.text);
+  let vo = pickVoice(v); try { if (vo) u.voice = vo; } catch (e) { vo = null; } u.lang = vo ? vo.lang : ev.l;
+  if (!vo || !(ev.g === 'male' ? MALE : FEMALE).test(vo.name)) u.pitch = ev.g === 'male' ? 0.75 : 1.15;
+  u.rate = ev.r; u.volume = 1;
+  u.onstart = () => { started = true; };
+  u.onend = u.onerror = finish;
+  try { synth.speak(u); } catch (e) { finish(); }
+}
+// Browsers allow sound only after a real press (click, OK on the remote, tap). A touch-START does not count on iPhones, so it is not used.
+function unlock() {
+  if (unlocked) return;
+  try { const A = window.AudioContext || window.webkitAudioContext; if (A) { chime.ctx = chime.ctx || new A(); if (chime.ctx.resume) chime.ctx.resume(); } } catch (e) {}
+  if (canSpeak) { try { const u = new SpeechSynthesisUtterance('ok'); u.volume = 0; synth.speak(u); } catch (e) {} }
+  else { try { sndEl = sndEl || new Audio(); sndEl.src = SILENT; const pr = sndEl.play(); if (pr && pr.catch) pr.catch(() => {}); } catch (e) {} }   // this one audio element is opened by the real press and is reused for every announcement
+  unlocked = true; paintSnd(); $('unlock').style.display = 'none';
+  const todo = held.filter(h => Date.now() - h.t < 90000); held = []; todo.forEach(h => queueSpeak({ ...h.ev, at: 0 }));   // announcements that were waiting for this press
+}
+['click', 'keydown', 'touchend', 'pointerup'].forEach(e => addEventListener(e, unlock, { passive: true }));
+function paintSnd() {
+  const v = cfg.voice || {};
+  const ask = !!v.enabled && !unlocked;
+  $('snd').textContent = !v.enabled ? '' : unlocked ? (canTalk() ? '🔊' : '🔔') : canTalk() ? 'Press OK to turn on voice' : 'Press OK to turn on sound';
+  $('snd').className = ask ? 'ask' : ''; $('legend').style.display = ask ? 'none' : '';
+}
+
+/* ---------- banner: notes change with a crossfade: the new one rises in (small spring overshoot) while the old one lifts away ---------- */
+let bi = 0, btimer = null, hideT = null, slot = 0, shown = null;
+function fitMsg(m) {                      // shrink a long note (down to 30%) so it always sits fully inside the pill
+  if (!m) return; m.style.fontSize = ''; const w = m.parentNode.clientWidth, r = document.createRange(); r.selectNodeContents(m); const t = r.getBoundingClientRect().width;
+  if (w && t > w * .8) m.style.fontSize = Math.max(.3, w * .8 / t) * parseFloat(getComputedStyle(m).fontSize) + 'px';
+}
+function showMsg(text) {
+  if (text === shown) return;                                     // the same note stays: nothing replays
+  shown = text; const A = $('msgA'), B = $('msgB'), cur = slot ? B : A, nxt = slot ? A : B;
+  nxt.className = 'msg'; nxt.textContent = text; fitMsg(nxt); void nxt.offsetWidth;     // start position, then glide
+  nxt.className = 'msg in'; if (cur.textContent) cur.className = 'msg out'; slot ^= 1;
+}
+function banner() {
+  clearTimeout(btimer);
+  const msgs = (cfg.messages || []).filter(Boolean), b = $('banner');
+  if (!msgs.length) { shown = null; b.classList.remove('show'); clearTimeout(hideT); hideT = setTimeout(() => { if (!b.classList.contains('show')) b.style.display = 'none'; }, 700); return; }
+  clearTimeout(hideT); b.style.display = 'flex'; if (!b.classList.contains('show')) setTimeout(() => b.classList.add('show'), 30);
+  showMsg(msgs[bi++ % msgs.length]);
+  if (msgs.length > 1) btimer = setTimeout(banner, Math.max(3, cfg.banner_seconds) * 1000);
+  else btimer = setTimeout(() => {}, 1);                          // one note only: it stays (loadCfg checks btimer to know the banner is running)
+}
+
+/* ---------- data ---------- */
+let busy = false, again = false, lastOk = Date.now(), esBad = 0;
+async function load() {
+  if (busy) { again = true; return; } busy = true;
+  try { const r = await fetch('/api/eta', { cache: 'no-store' }); if (r.ok) { apply(await r.json()); lastOk = Date.now(); } } catch (e) {}
+  busy = false; if (again) { again = false; load(); }
+}
+async function loadCfg() {
+  try { const r = await fetch('/api/display', { cache: 'no-store' }); if (!r.ok) return; const c = await r.json();
+    const msgChanged = JSON.stringify(c.messages) !== JSON.stringify(cfg.messages); cfg = c; srvVoice = !canSpeak && !!c.server_voice; layout();
+    $('outlet').textContent = c.outlet_name || 'Your orders'; paintSnd(); paintWait(); if ($('empty')) hello($('empty')); if (msgChanged || !btimer) banner(); } catch (e) {}
+}
+let deb = null; const soon = () => { clearTimeout(deb); deb = setTimeout(load, 120); };
+function connect() {
+  const es = new EventSource('/events?role=tv'); let last = Date.now();
+  const seen = f => e => { last = Date.now(); lastOk = last; esBad = 0; f && f(e); };
+  es.addEventListener('ping', seen()); es.addEventListener('init', seen(soon));
+  ['order', 'item', 'done'].forEach(n => es.addEventListener(n, seen(soon)));
+  es.addEventListener('refresh', seen(() => { soon(); loadCfg(); }));
+  es.addEventListener('announce', seen(e => {                                  // the kitchen pressed "Announce on TV": the card lights up and comes into view at once ...
+    const { id } = JSON.parse(e.data), c = cards.get(id);
+    if (c) { kick(c, 1.4); showCard(id, 8000); }
+  }));
+  es.addEventListener('speak', seen(e => { try { onSpeak(JSON.parse(e.data)); } catch (err) {} }));   // ... and every TV speaks the same sentence at the same moment
+  es.onerror = () => { esBad = esBad || Date.now(); };
+  setInterval(() => { if (Date.now() - last > 15000) { es.close(); connect(); } }, 5000);
+}
+const tick = () => { $('clock').textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); };
+addEventListener('resize', () => { layout(); fitMsg($('msgA')); fitMsg($('msgB')); });
+tick(); setInterval(tick, 15000); setInterval(load, 3000);
+loadCfg(); load(); connect(); requestAnimationFrame(frame);
+// a short loss of connection is silent; a longer one dims the numbers and says "Reconnecting"
+setInterval(() => { const bad = Date.now() - lastOk > 25000 || (esBad && Date.now() - esBad > 8000); $('conn').style.display = bad ? 'inline-block' : 'none'; document.body.classList.toggle('stale', !!bad); }, 2000);
+// TV browsers slowly get heavy after a day: when nothing is on screen, start fresh
+const loadedAt = Date.now();
+setInterval(() => { if (Date.now() - loadedAt > 20 * 3600e3 && !cards.size && !speaking && !unlocked) location.reload(); }, 10 * 60e3);   // never throw away the one OK press: a TV that already has sound keeps its page (it still reloads when the program restarts)
+// the first press of OK makes the page fill the TV screen (browsers allow that only after a press); keep the screen awake where the browser allows it
+['click', 'keydown', 'touchend'].forEach(ev => addEventListener(ev, () => { try { const d = document.documentElement; if (!document.fullscreenElement && d.requestFullscreen) { const p = d.requestFullscreen(); p && p.catch && p.catch(() => {}); } } catch (e) {} }, { once: true, passive: true }));
+const keepAwake = async () => { try { if (navigator.wakeLock && document.visibilityState === 'visible') await navigator.wakeLock.request('screen'); } catch (e) {} };
+document.addEventListener('visibilitychange', keepAwake); keepAwake();
+
+</script></body></html>

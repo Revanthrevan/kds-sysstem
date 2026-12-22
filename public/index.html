@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Smash Board</title>
+<meta name="theme-color" content="#101827">
+<script>try{var t=localStorage.getItem("sb_theme");document.documentElement.dataset.theme=t==="light"||t==="dark"?t:(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark")}catch(e){}</script>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="bar">
+  <div class="brand">
+    <h1>Smash Board</h1>
+    <nav class="nav" aria-label="Main">
+      <a href="#/" id="navBoard">Board</a>
+      <a href="#/settings/menu" id="navSettings">Settings</a>
+    </nav>
+  </div>
+  <div class="meta">
+    <span class="count" id="count">0 open</span>
+    <span class="pill" id="pill" data-state="connecting"><i></i><span id="pillText">Connecting</span></span>
+    <button class="who-btn" id="pastBtn" type="button">Past orders</button>
+    <button class="who-btn" id="toolsBtn" type="button" hidden>Tools</button>
+  </div>
+</header>
+<div class="offline-bar" id="offline" role="alert" hidden>Offline: this screen cannot reach the kitchen PC. Connect it to the same Wi-Fi. Orders below may be out of date.</div>
+
+<div class="offline-bar warn" id="ipAlert" role="alert" hidden></div>
+
+<div class="layout" id="boardView">
+  <div>
+    <main class="board" id="board"></main>
+    <p class="empty" id="empty"><strong>No open orders</strong>New orders show up here the moment they are sent to the kitchen.</p>
+  </div>
+  <aside class="prod" id="prod" aria-label="Production"></aside>
+</div>
+<div class="settings" id="settingsView" hidden></div>
+<button class="corner" id="corner" type="button" aria-label="Admin" tabindex="-1"></button>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<script src="ui.js"></script>
+<script src="qr.js"></script>
+<script src="board.js"></script>
+<script src="settings.js"></script>
+<script src="designer.js"></script>
+<script src="main.js"></script>
+</body>
+</html>
