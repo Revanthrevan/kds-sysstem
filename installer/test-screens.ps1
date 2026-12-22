@@ -8,7 +8,6 @@ Add-Type -Namespace Win -Name Api -MemberDefinition @'
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern System.IntPtr SendMessage(System.IntPtr w, int m, System.IntPtr a, string b);
 [DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr w, int m, System.IntPtr a, System.IntPtr b);
 '@
-function Cond($p, $v) { New-Object System.Windows.Automation.PropertyCondition($p, $v) }
 function Shot($name) {
   $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp = New-Object System.Drawing.Bitmap($b.Width, $b.Height)
   $g = [System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); $bmp.Save("$out\$name.png")
@@ -19,13 +18,13 @@ function Shot($name) {
   }
   $g.Dispose(); $bmp.Dispose()
 }
-function Win { $A::RootElement.FindFirst($T::Children, (Cond $A::NameProperty 'Smash Board Setup')) }
+function Win { $A::RootElement.FindAll($T::Children, $C1) | Where-Object { $_.Current.Name.Trim() -eq 'Smash Board Setup' } | Select-Object -First 1 }
 function Controls { (Win).FindAll($T::Descendants, $C1) }
 function Button($name) { Controls | Where-Object { ($_.Current.Name -replace '&') -eq $name -and $_.Current.ClassName -eq 'Button' -and $_.Current.IsEnabled } | Select-Object -First 1 }
 function Press($name) { [void][Win.Api]::PostMessage((Button $name).Current.NativeWindowHandle, 0xF5, 0, 0) }          # BM_CLICK
 function Type-Into($box, $text) { [void][Win.Api]::SendMessage($box.Current.NativeWindowHandle, 0x0C, 0, $text) }   # WM_SETTEXT
 function Until($seconds, [scriptblock]$test) { $end = (Get-Date).AddSeconds($seconds); while ((Get-Date) -lt $end) { try { if (& $test) { return } } catch {}; Start-Sleep -Milliseconds 400 }; Shot 'stuck'
-  foreach ($w in $A::RootElement.FindAll($T::Children, $C1)) { Write-Host "window: '$($w.Current.Name)'" }
+  foreach ($w in $A::RootElement.FindAll($T::Children, $C1)) { Write-Host "window: '$($w.Current.Name)' $((Get-Process -Id $w.Current.ProcessId).Path)" }
   if (Win) { foreach ($e in (Win).FindAll($T::Descendants, $C1)) { Write-Host "  $($e.Current.ClassName) '$($e.Current.Name)'" } }
   throw "Timed out: $test" }
 
@@ -40,6 +39,7 @@ Shot '1-settings'
 Press 'Install'
 Until 90 { Button 'Finish' }
 Shot '2-finish'
+foreach ($w in $A::RootElement.FindAll($T::Children, $C1)) { Write-Host "window: '$($w.Current.Name)' $((Get-Process -Id $w.Current.ProcessId).Path)" }
 Press 'Finish'
 Until 30 { (Invoke-RestMethod http://127.0.0.1:3100/ping -TimeoutSec 2).kds }
 $token = (Invoke-RestMethod http://127.0.0.1:3100/api/login -Method Post -ContentType 'application/json' -Body '{"name":"Admin","pin":"135790"}').token

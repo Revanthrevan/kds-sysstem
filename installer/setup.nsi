@@ -37,11 +37,13 @@ Var hOld
 
 !define MUI_ICON "smashboard.ico"
 !define MUI_UNICON "smashboard.ico"
+!define MUI_WELCOMEFINISHPAGE_BITMAP "side.bmp"
 !define MUI_ABORTWARNING
 Page custom settingsShow settingsLeave
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TITLE "Smash Board is installed"
-!define MUI_FINISHPAGE_TEXT "It is running now and starts by itself with Windows (look for its icon near the clock).$\r$\n$\r$\nLast step, in Petpooja:$\r$\n1. Close Petpooja and open it again.$\r$\n2. Choose the printer $Printer for KOT, not Bill.$\r$\n3. Keep your paper printer as well.$\r$\n4. Send one test KOT."
+!define MUI_FINISHPAGE_TEXT_LARGE
+!define MUI_FINISHPAGE_TEXT "Last step, in Petpooja:$\r$\n$\r$\n1.  Close Petpooja and open it again.$\r$\n2.  Choose the printer $Printer for KOT, not Bill.$\r$\n3.  Keep your paper printer as well.$\r$\n4.  Send one test KOT.$\r$\n$\r$\nSmash Board starts by itself with Windows. Its icon is near the clock."
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_TEXT "Open the kitchen board"
 !define MUI_FINISHPAGE_RUN_FUNCTION openBoard
