@@ -14,7 +14,7 @@ emulator -avd test -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftsha
 trap 'kill $emulator $server 2>/dev/null || true' EXIT
 
 shot() { adb exec-out screencap -p > "$work/s.png"; convert "$work/s.png" -resize 1280x -quality 70 "$work/s.jpg" || return 0; base64 -w 4000 "$work/s.jpg" | sed "s/^/PIC $kind-$1 /"; }
-fail() { echo "FAIL  $1"; curl -s http://127.0.0.1:3100/test || true; adb shell uiautomator dump /sdcard/u.xml > /dev/null 2>&1 && adb shell cat /sdcard/u.xml | grep -o 'text="[^"]\+"' | head -30; adb logcat -d -t 400 | grep -iE "smashboard|AndroidRuntime|chromium" | tail -40; shot stuck; exit 1; }
+fail() { echo "FAIL  $1"; echo "info  overlay: $(adb shell appops get $app SYSTEM_ALERT_WINDOW)"; adb logcat -d | grep -iE 'SmashBoard|Background activity|BOOT_COMPLETED|START u0' | tail -40; curl -s http://127.0.0.1:3100/test || true; adb shell uiautomator dump /sdcard/u.xml > /dev/null 2>&1 && adb shell cat /sdcard/u.xml | grep -o 'text="[^"]\+"' | head -30; adb logcat -d -t 400 | grep -iE "smashboard|AndroidRuntime|chromium" | tail -40; shot stuck; exit 1; }
 until_ok() { local what=$1 seconds=$2; shift 2; local end=$((SECONDS + seconds)); while [ $SECONDS -lt $end ]; do if "$@" > /dev/null 2>&1; then echo "ok    $what"; return; fi; sleep 1; done; fail "$what"; }
 ui() { adb shell rm -f /sdcard/u.xml; adb shell uiautomator dump /sdcard/u.xml > /dev/null 2>&1; adb shell cat /sdcard/u.xml; }
 sees() { ui | grep -qF "text=\"$1"; }
@@ -29,8 +29,10 @@ for _ in $(seq 120); do
   kill -0 $emulator 2>/dev/null || { echo 'FAIL  the emulator stopped'; tail -30 "$work/emulator.log"; exit 1; }
   timeout 5 adb wait-for-device && break
 done
+ready() { local i; for i in $(seq 100); do timeout 10 adb shell true > /dev/null 2>&1 && return; [ $((i % 20)) = 0 ] && adb kill-server; sleep 1.5; done; echo 'FAIL  no connection to the device'; exit 1; }      # it first refuses while it is still starting
+ready
 for _ in $(seq 200); do [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; sleep 1.5; done
-adb root > /dev/null; sleep 3; adb wait-for-device
+adb root > /dev/null || true; sleep 3; ready
 adb shell settings put global window_animation_scale 0; adb shell settings put secure immersive_mode_confirmations confirmed
 echo "info  Android $(adb shell getprop ro.build.version.release), page engine $(adb shell dumpsys webviewupdate | grep -i 'current webview package' | head -1)"
 until_ok 'the app installs' 90 adb install -r "$root/public/SmashBoard.apk"
@@ -62,7 +64,7 @@ if [ "$(adb shell id -u | tr -d '\r')" = 0 ]; then          # changing the remem
   open_app; until_ok 'finds the main PC at its new address' 120 connected $role
 else echo 'info  new address of the main PC: tested on the tablet only'; fi
 
-adb shell appops set $app SYSTEM_ALERT_WINDOW allow; adb shell input keyevent HOME; sleep 5; adb reboot; sleep 15; timeout 120 adb wait-for-device
+adb shell appops set $app SYSTEM_ALERT_WINDOW allow; adb shell input keyevent HOME; sleep 5; adb shell appops write-settings; adb reboot; sleep 15; ready
 until_ok 'opens by itself after the device was switched off and on, if that is allowed' 180 on_top
 until_ok 'and shows the page' 90 connected $role; sleep 5; shot 8-restarted
 
