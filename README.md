@@ -92,7 +92,7 @@ A number appears on the TV as soon as the KOT arrives from Petpooja. It does not
 - When more numbers than fit the screen are open, the list scrolls slowly down, stretches past the last row (like an iPhone list pulled past its end), springs back into alignment, rests, glides up, stretches slightly past the top and settles. Reduce Motion turns the stretch off.
 
 ## Kitchen screen and settings (latest)
-- Settings > Kitchen Screen: columns Auto or 1 to 6. Tickets flow down each column with no rows; a new one goes to the shortest column. A column is never narrower than 250 px.
+- Settings > Kitchen Screen: columns Auto or 1 to 6. Orders sit side by side, oldest first: left to right, then the next row. A column is never narrower than 250 px.
 - No login anywhere on the kitchen screens. Without the admin's permission a button says "Contact Admin". If the page says the program is older than the page, close the black window and start start.bat again (the old program is still running).
 - TV: no bell before announcements. Pressing Announce for several numbers (each press within about 2 seconds of the last) gives one sentence. TV styles no longer use CSS the older TV browsers lack (inset, replaceChildren, backdrop blur).
 

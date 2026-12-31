@@ -305,7 +305,7 @@ async function kitchenPage(page) {
   sel.value = String(st.kds_columns || 0);
   sel.addEventListener('change', async () => { try { await SB.api('PUT', '/api/settings', { kds_columns: +sel.value }); SB.toast('Saved. Kitchen screens update by themselves.'); SB.refreshState && SB.refreshState(); } catch (e) { SB.toast(e.message); } });
   page.append(h('h1', null, 'Kitchen Screen'), h('p', 'lead', 'How the order tickets are laid out on every kitchen screen.'),
-    E('div', 'card form', lab('Columns', sel), E('p', 'muted', 'Tickets flow down each column one under the other, so a ticket with 2 items and one with 5 items sit naturally together. There are no rows to line up. A new ticket goes to the shortest column. Auto fits as many columns as the screen is wide; a narrow phone always shows what fits.')));
+    E('div', 'card form', lab('Columns', sel), E('p', 'muted', 'Orders sit side by side, oldest first: left to right, then the next row. When one leaves, the others move up and stay in order. Auto fits as many columns as the screen is wide; a narrow phone always shows what fits.')));
 }
 
 /* ---------- Access & PINs ---------- */

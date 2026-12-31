@@ -147,31 +147,30 @@ function dispatch(id) {
   markReady(id, t.data.items.map(i => i.ready));
 }
 
-/* ---------- columns: tickets flow down their column, no rows ----------
-   Each ticket keeps its column; a new one goes to the shortest column, so a 2-item and a 5-item ticket sit naturally under each other.
+/* ---------- order of the tickets: side by side, oldest first ----------
+   Left to right, then the next row, like reading. A row is as tall as its tallest ticket, so the order is never in doubt.
    Columns: Settings > Kitchen Screen (Auto = as many as fit the screen). */
 let kdsCols = 0, mSig = '', mQueued = false;
 const GAPX = 16, PADX = 20, MINW = 250, AUTOW = 300;
 SB.setColumns = n => { n = Number(n) || 0; if (n !== kdsCols) { kdsCols = n; relayout(true); } };
-function masonry() {
+function placeRows() {
   const W = board.clientWidth - 2 * PADX; if (W <= 0) return;
   const fit = Math.max(1, Math.floor((W + GAPX) / (MINW + GAPX)));
   const n = kdsCols > 0 ? Math.min(kdsCols, fit) : Math.max(1, Math.min(6, Math.floor((W + GAPX) / (AUTOW + GAPX))));
   const cw = Math.floor((W - GAPX * (n - 1)) / n);
   const items = [...board.children].filter(c => c.classList.contains('ticket') && !c.classList.contains('ghost')).sort((a, b) => +a.dataset.id - +b.dataset.id);
-  if (board._n !== n) { items.forEach(e => { e._col = null; }); board._n = n; }
   for (const e of items) if (e.style.width !== cw + 'px') e.style.width = cw + 'px';
-  const hs = new Array(n).fill(0);
-  for (const e of items) {
-    let c = e._col; if (c == null || c >= n) { c = hs.indexOf(Math.min(...hs)); e._col = c; }
-    e.style.left = (PADX + c * (cw + GAPX)) + 'px'; e.style.top = (PADX + hs[c]) + 'px';
-    hs[c] += e.offsetHeight + GAPX;
+  const hs = items.map(e => e.offsetHeight);                       // read every height before moving anything: one layout pass
+  let top = PADX;
+  for (let i = 0; i < items.length; i += n) {
+    items.slice(i, i + n).forEach((e, c) => { e.style.left = (PADX + c * (cw + GAPX)) + 'px'; e.style.top = top + 'px'; });
+    top += Math.max(...hs.slice(i, i + n)) + GAPX;
   }
-  board.style.height = (PADX + Math.max(0, ...hs)) + 'px';
+  board.style.height = top + 'px';
 }
 function relayout(animate) {
   if (mQueued) return; mQueued = true;
-  requestAnimationFrame(() => { mQueued = false; const sig = [board.clientWidth, kdsCols, ...[...board.children].map(c => c.offsetHeight)].join(','); if (sig === mSig) return; mSig = sig; if (animate) reflow(board, masonry); else masonry(); });
+  requestAnimationFrame(() => { mQueued = false; const sig = [board.clientWidth, kdsCols, ...[...board.children].map(c => c.offsetHeight)].join(','); if (sig === mSig) return; mSig = sig; if (animate) reflow(board, placeRows); else placeRows(); });
 }
 if (window.ResizeObserver) new ResizeObserver(() => relayout(true)).observe(board);
 addEventListener('resize', () => relayout(false));
@@ -183,14 +182,14 @@ function addOrder(o, animate) {
     removeOrder(o.id);              // same number from a restarted bridge: treat as a new order
   }
   const el = build(o);
-  reflow(board, () => { board.append(el); masonry(); });
+  reflow(board, () => { board.append(el); placeRows(); });
   if (animate) enter(el);
   refresh(); tickTimes();
 }
 function removeOrder(id) {
   const t = tickets.get(id); if (!t) return;
   tickets.delete(id);
-  reflow(board, () => { leave(t.el); masonry(); });
+  reflow(board, () => { leave(t.el); placeRows(); });
   fadeOut(t.el);
   refresh();
 }

@@ -28,7 +28,7 @@ body { margin: 0; min-height: 100vh; background: var(--ink); color: var(--text);
 .pill[data-state="offline"] i { background: var(--late); }
 
 /* board */
-.board { position: relative; display: block; min-height: 120px; }   /* tickets are placed by board.js: each flows down its own column */
+.board { position: relative; display: block; min-height: 120px; }   /* tickets are placed by board.js: rows, oldest first */
 .board > .ticket { position: absolute; }
 .ticket {
   position: relative; overflow: hidden; user-select: none;
