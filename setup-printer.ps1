@@ -12,11 +12,11 @@ $portName = "SmashBoard_${address}_$kotPort"
 if ($Remove) {
   # only a printer that points at Smash Board, never someone else's printer with the same name
   Get-Printer -Name $printer -ErrorAction SilentlyContinue | Where-Object PortName -like 'SmashBoard_*' | Remove-Printer
-  # Windows holds a port for a moment after its printer is gone
+  # Through WMI: Remove-PrinterPort often fails with "the printer name is invalid". Windows can also hold a port for a moment after its printer is gone.
   for ($i = 0; $i -lt 15; $i++) {
-    $ports = @(Get-PrinterPort -ErrorAction SilentlyContinue | Where-Object Name -like 'SmashBoard_*')
+    $ports = @(Get-CimInstance Win32_TCPIPPrinterPort -ErrorAction SilentlyContinue | Where-Object Name -like 'SmashBoard_*')
     if (-not $ports) { break }
-    foreach ($p in $ports) { try { Remove-PrinterPort -Name $p.Name } catch { $why = "$($p.Name): $($_.Exception.Message)" } }
+    foreach ($p in $ports) { try { Remove-CimInstance $p } catch { $why = "$($p.Name): $($_.Exception.Message)" } }
     Start-Sleep -Seconds 1
   }
   if ($ports) { Write-Host "Windows kept an unused printer port. $why" }
