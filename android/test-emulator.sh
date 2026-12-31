@@ -24,6 +24,7 @@ start_pc() { node --no-warnings "$root/android/test-server.js" > "$work/server.l
 stop_pc() { kill $server; wait $server 2>/dev/null || true; }
 connected() { curl -sf http://127.0.0.1:3100/test | grep -q "\"$1\":[1-9]"; }
 open_app() { adb shell am start -W -n $app/.MainActivity > /dev/null; }
+healthy() { if adb logcat -d | grep -E "ANR in $app|Process: $app,"; then fail 'the app crashed or did not respond'; fi; echo 'ok    no crash, no hanging'; }
 on_top() { adb shell dumpsys activity activities | grep -E "ResumedActivity" | grep -q $app; }
 
 for _ in $(seq 120); do
@@ -34,7 +35,8 @@ ready() { local i; for i in $(seq 100); do timeout 10 adb shell true > /dev/null
 ready
 for _ in $(seq 200); do [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; sleep 1.5; done
 adb root > /dev/null || true; sleep 3; ready
-adb shell settings put global window_animation_scale 0; adb shell settings put secure immersive_mode_confirmations confirmed
+adb shell settings put global window_animation_scale 0; adb shell settings put global hide_error_dialogs 1;      # Android's own parts can be slow here; our app is checked in healthy()
+adb shell settings put secure immersive_mode_confirmations confirmed
 echo "info  Android $(adb shell getprop ro.build.version.release), page engine $(adb shell dumpsys webviewupdate | grep -i 'current webview package' | head -1)"
 until_ok 'the app installs' 90 adb install -r "$root/public/SmashBoard.apk"
 
@@ -73,7 +75,7 @@ if [ "$(adb shell id -u | tr -d '\r')" = 0 ]; then          # changing the remem
   open_app; until_ok 'finds the main PC at its new address' 120 connected $role
 else echo 'info  new address of the main PC: tested on the tablet only'; fi
 
-adb shell appops set $app SYSTEM_ALERT_WINDOW allow; adb shell input keyevent HOME; sleep 5; adb shell appops write-settings; adb reboot; sleep 15; ready
+adb shell appops set $app SYSTEM_ALERT_WINDOW allow; adb shell input keyevent HOME; sleep 5; adb shell appops write-settings; healthy; adb reboot; sleep 15; ready
 until_ok 'opens by itself after the device was switched off and on, if that is allowed' 180 on_top
 until_ok 'and shows the page' 90 connected $role; sleep 5; shot 8-restarted
 
@@ -83,5 +85,5 @@ if [ "$kind" = tablet ]; then
   start_pc; tap 'Or type the address[^"]*'; sleep 2; adb shell input text 10.0.2.2; sleep 1; shot 7-typing; adb shell input keyevent ENTER
   until_ok 'connects to a typed address' 40 connected board
 fi
-if adb logcat -d | grep -A12 'FATAL EXCEPTION' | grep $app; then fail 'the app crashed'; fi
+healthy
 echo "All app checks passed on the $kind."
