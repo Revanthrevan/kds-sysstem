@@ -10,6 +10,7 @@ app=app.smashboard; server=
 yes | sdkmanager --licenses > /dev/null 2>&1 || true
 sdkmanager --install "$image" emulator platform-tools > /dev/null
 echo no | avdmanager create avd -n test -k "$image" -d "$device" > /dev/null
+mkdir -p ~/.android; [ -f ~/.android/adbkey ] || adb keygen ~/.android/adbkey; adb start-server 2> /dev/null      # the device learns this key while it starts, and refuses every other
 emulator -avd test -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 3072 > "$work/emulator.log" 2>&1 & emulator=$!
 trap 'kill $emulator $server 2>/dev/null || true' EXIT
 
@@ -29,7 +30,7 @@ for _ in $(seq 120); do
   kill -0 $emulator 2>/dev/null || { echo 'FAIL  the emulator stopped'; tail -30 "$work/emulator.log"; exit 1; }
   timeout 5 adb wait-for-device && break
 done
-ready() { local i; for i in $(seq 100); do timeout 10 adb shell true > /dev/null 2>&1 && return; [ $((i % 20)) = 0 ] && adb kill-server; sleep 1.5; done; echo 'FAIL  no connection to the device'; exit 1; }      # it first refuses while it is still starting
+ready() { local i; for i in $(seq 100); do timeout 10 adb shell true > /dev/null 2>&1 && return; sleep 1.5; done; echo 'FAIL  no connection to the device'; adb devices; exit 1; }      # it first refuses while it is still starting
 ready
 for _ in $(seq 200); do [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; sleep 1.5; done
 adb root > /dev/null || true; sleep 3; ready
