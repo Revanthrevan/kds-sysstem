@@ -57,11 +57,14 @@ adb shell am force-stop $app; stop_pc; open_app
 until_ok 'says so when the main PC is off' 40 sees 'The main PC does not answer'; shot 5-off
 start_pc; until_ok 'opens by itself when the main PC is on again' 60 connected $role
 
-adb shell am force-stop $app; adb shell "sed -i 's/10\.0\.2\.2:/10.0.2.77:/' /data/data/$app/shared_prefs/app.xml"; adb shell grep -q 10.0.2.77 /data/data/$app/shared_prefs/app.xml || fail 'address not changed for the test'
-open_app; until_ok 'finds the main PC at its new address' 120 connected $role
+if [ "$(adb shell id -u | tr -d '\r')" = 0 ]; then          # changing the remembered address needs a device that allows it; the TV image does not
+  adb shell am force-stop $app; adb shell "sed -i 's/10\.0\.2\.2:/10.0.2.77:/' /data/data/$app/shared_prefs/app.xml"; adb shell grep -q 10.0.2.77 /data/data/$app/shared_prefs/app.xml || fail 'address not changed for the test'
+  open_app; until_ok 'finds the main PC at its new address' 120 connected $role
+else echo 'info  new address of the main PC: tested on the tablet only'; fi
 
-adb shell appops set $app SYSTEM_ALERT_WINDOW allow; adb shell input keyevent HOME; sleep 2; adb shell am force-stop $app; adb shell am start -W -n $app/.MainActivity > /dev/null; adb shell input keyevent HOME; sleep 12
-adb shell am broadcast -a android.intent.action.BOOT_COMPLETED -p $app > /dev/null; until_ok 'opens when the device starts, if that is allowed' 30 on_top
+adb shell appops set $app SYSTEM_ALERT_WINDOW allow; adb shell input keyevent HOME; sleep 5; adb reboot; sleep 15; timeout 120 adb wait-for-device
+until_ok 'opens by itself after the device was switched off and on, if that is allowed' 180 on_top
+until_ok 'and shows the page' 90 connected $role; sleep 5; shot 8-restarted
 
 if [ "$kind" = tablet ]; then
   stop_pc; adb shell pm clear $app > /dev/null; open_app; until_ok 'starts again from nothing' 30 sees 'What is this screen for?'; tap 'Kitchen board'
