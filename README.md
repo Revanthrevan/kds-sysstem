@@ -6,6 +6,9 @@ Petpooja KOTs on screen + dosa production batches + configurable production slip
 Run `SmashBoard-Setup.exe` on the PC where Petpooja runs (64-bit Windows 10 or 11). It needs no Node.js. It asks for the printer name and an Admin PIN, then adds the KOT printer, lets the shop's other screens connect, and starts Smash Board now and with Windows.
 - The program has no black window: look for its icon near the clock (Open kitchen board, Show log, Exit). It restarts by itself if it stops.
 - Data is in `C:\ProgramData\SmashBoard`. Updating: run a newer `SmashBoard-Setup.exe`; orders, menu and PIN are kept. Uninstalling keeps that folder too.
+- **Two POS PCs, one board:** on the main PC choose "Main PC". On the other PC run the same installer, choose "Second POS" and enter the main PC's address (Settings > Screens & Connection shows it). The second PC then has only the KOT printer, which sends to the main PC; its own Smash Board is turned off and its old data folder is kept. The installer checks that the main PC answers before it changes anything. Keep the main PC's address fixed (a reserved address in the router). To change back, run the installer again and choose "Main PC".
+- KOT does not arrive? Start menu > Smash Board > Check connection finds where it gets lost, on the main PC and on a second POS.
+- Silent: `/S /PIN=123456` for the main PC, `/S /MAIN=192.168.0.10` for a second POS.
 - Moving from the `start.bat` version: close the black window and choose its folder in the installer.
 - Forgot the PIN: Start menu > Smash Board > Reset Admin PIN.
 - Build it on Linux with `installer/build.sh`. GitHub Actions also builds it and tests it on Windows.
@@ -20,12 +23,13 @@ Data is in the `data` folder (SQLite). Back it up by copying that folder.
 
 ## Petpooja on the same PC
 1. Start `start.bat`, then double-click `setup-printer.bat`. It adds a printer `SmashKDS` that sends to 127.0.0.1, port 9100, with SNMP off (so Windows does not show it as offline).
-2. Close and open Petpooja, and choose `SmashKDS` for **KOT** (not Bill). Keep the paper printer as well.
+2. Close and open Petpooja, and choose `SmashKDS` for **KOT** (not Bill). In that printer's settings untick **Print without printer driver**: with it on, Petpooja sends a picture, which cannot be read. Keep the paper printer as well.
 3. Send a KOT. Settings > Screens & Connection > "Last print received" says what arrived and, if it was ignored, why.
 
 If "Automatic KOT Printing" is on, the Windows default printer must be the real paper printer, never `SmashKDS` or `kds`.
 
 ## Petpooja on another PC
+Use the installer's "Second POS" (above). By hand:
 On the Petpooja PC add a printer `kds`: Raw port 9100 to 192.168.1.176, driver "Generic / Text Only".
 Paper KOTs still print to the Epson as before. The app only reads KOTs; it never sends to the KOT port.
 
@@ -58,12 +62,15 @@ Shows this PC's address, the TV link and the kitchen-board link (each with a QR 
 - Dispatch hands it over: it leaves the board and the TV (5 second undo). If nobody presses Dispatch it is dispatched by itself after 3 minutes (Settings > Customer Display, 0 = never).
 - "Announce on TV" calls the number again. "Past orders" lists the last 3 hours of dispatched orders; Recall brings one back.
 
-## Batches and tawas
-- New orders collect in an open batch that is not tied to any tawa. It fills to the normal size (12) and can stretch to the maximum (15); after that the next order goes into a new batch. Set both numbers in Settings > Tawa Configuration.
-- An order stays together in the first batch it fits in. If a batch is at 12 and the next order has 4 dosas (does not fit), the board asks: put the first 3 here (the rest waits in the next batch), or wait for the next KOT to join this batch.
-- Start preparing asks which tawa (1, 2, 3...). Only free tawas can be chosen, and a tawa that is not allowed to cook a dosa in the batch is refused. The batch then locks and cooks on that tawa; Complete frees the tawa.
-- Move sends an order to another open batch (or a new one). Add to batch puts a waiting order in a batch when automatic assigning is off.
-- Print summary works on an open batch too (the Tawa line is simply left out until a tawa is chosen).
+## Cook panel
+- **Cook next** is the oldest waiting dosas from all POS together, added up per dosa, with the customers' instructions and KOT numbers. A group is 12 dosas; one big order may stretch it to 15 (Settings > Tawa Configuration). "After this" is what waits behind it.
+- **Tap the tawa you put them on.** That starts the group; no PIN. A cooking tawa cannot be tapped. If a tawa is not allowed to cook some of the dosas, those stay next.
+- **Ready** on a tawa marks its dosas ready and frees it. An order is ready, on the board and the TV, when all its dosas are: one split over two groups waits for the second.
+- **Undo** shows for 5 seconds after both taps.
+- A dosa the menu does not know is on its order card but is not counted in the panel; tap it there to add it (admin, or employees the admin allows).
+- A dosa marked ready on the order card leaves the queue.
+- ••• on an order card: **Customer will wait** takes it out of the queue until **Cook now**; **Cancel order** removes it from the board and the TV (Past orders > Recall brings it back).
+- With automatic grouping off in Settings, new orders wait until the cook presses "Add … waiting".
 
 ## Who can do what
 - The kitchen board opens straight away: no employee PIN. Settings open by tapping the top-right corner 7 or more times in a row, then the Admin PIN (extra taps never close the PIN box).
@@ -75,29 +82,22 @@ Shows this PC's address, the TV link and the kitchen-board link (each with a QR 
 - Many dispatches at once show one grouped message ("4 orders dispatched · Undo last") instead of a pile of pop-ups.
 
 ## Printing the production slip
-The Print button prints the SUMMARY: how many of each dosa the batch needs. It never reprints the original Petpooja KOT. Settings > Printer Configuration has a switch, "Allow printing order details". Off (default): only the summary can be printed. On: the Print window adds "What to print" with Summary, Order details (token by token, with notes) and Summary + order details. Only the admin can change the switch.
+Tools > Print a production slip prints the SUMMARY: how many of each dosa a group needs. It never reprints the original Petpooja KOT. Settings > Printer Configuration has a switch, "Allow printing order details". Off (default): only the summary can be printed. On: the Print window adds "What to print" with Summary, Order details (token by token, with notes) and Summary + order details. Only the admin can change the switch.
 
 ## New orders on the TV
-A number appears on the TV as soon as the KOT arrives from Petpooja. It does not wait for a tawa: moving it to a tawa (or the automatic assignment) only affects the kitchen's production lanes. Items that are not in the menu yet show under "Waiting for a tawa: Not in the menu yet" until you press + and add them (tick no tawa = any tawa), but their order is still on the TV.
-
-## Batches (how orders are grouped)
-- New orders join the open batch by themselves up to 12 dosas. Above 12 the board asks: prepare the batch now, put the first dosas of the next order into it (up to 15), or wait for the next KOT. It asks again when you press Start preparing.
-- With one active tawa, Start preparing starts on that tawa (no tawa question). With several, tap the tawa. A busy tawa can be chosen too.
-- Start preparing asks "Are the earlier orders ready?". Yes finishes the batch on that tawa and marks those orders ready (board and TV). No keeps them; a busy tawa then cannot start the new batch.
-- On a cooking batch each order has Later and Cancel. Later takes it off the tawa and puts it at the top of Waiting for a batch ("Customer asked later"); it is not assigned again until you press Add to batch. Cancel removes the order from the board and the TV; Past orders shows it as CANCELLED with Recall.
+A number appears on the TV as soon as the KOT arrives from Petpooja. It does not wait for a tawa.
 
 ## Customer TV
-- A customer who asked to wait ("Later") keeps their number on the TV, dimmed, with "On hold" and "Ask at the counter when you are ready". It has no countdown and adds nothing to anyone's waiting time. It becomes a normal "preparing" number again when the kitchen presses Add to batch.
+- A customer who asked to wait ("Later") keeps their number on the TV, dimmed, with "On hold" and "Ask at the counter when you are ready". It has no countdown and adds nothing to anyone's waiting time. It becomes a normal "preparing" number again when the kitchen presses Cook now.
 - When more numbers than fit the screen are open, the list scrolls slowly down, stretches past the last row (like an iPhone list pulled past its end), springs back into alignment, rests, glides up, stretches slightly past the top and settles. Reduce Motion turns the stretch off.
 
 ## Kitchen screen and settings (latest)
 - Settings > Kitchen Screen: columns Auto or 1 to 6. Tickets flow down each column with no rows; a new one goes to the shortest column. A column is never narrower than 250 px.
 - No login anywhere on the kitchen screens. Without the admin's permission a button says "Contact Admin". If the page says the program is older than the page, close the black window and start start.bat again (the old program is still running).
-- Assign waiting now works even when "assign automatically" is switched off.
 - TV: no bell before announcements. Pressing Announce for several numbers (each press within about 2 seconds of the last) gives one sentence. TV styles no longer use CSS the older TV browsers lack (inset, replaceChildren, backdrop blur).
 
 ## Automatic KOT printing, TV motion, synchronized announcements (latest)
-**Automatic KOT Printing** (Settings > Printer Configuration): one ON / OFF switch. ON: each KOT is printed, exactly as Petpooja sent it, on this PC's *default Windows printer* as soon as it arrives. OFF: it only shows on the board. To use another printer, set it as default in Windows (Settings > Printers & scanners). There is no Reprint button. One order is printed once only; the same print job arriving twice within 5 seconds counts as one order. Petpooja: give the KOT printer only this PC's address (port 9100, Raw, Generic / Text Only). Bills, token slips and empty test prints are ignored (saved in data\captures).
+**Automatic KOT Printing** (Settings > Printer Configuration): one ON / OFF switch. ON: each KOT is printed, exactly as Petpooja sent it, on this PC's *default Windows printer* as soon as it arrives. OFF: it only shows on the board. To use another printer, set it as default in Windows (Settings > Printers & scanners). There is no Reprint button. One order is printed once only; the same print job arriving twice within 5 seconds counts as one order. With a second POS, its KOTs are printed on the main PC's printer too. Petpooja: give the KOT printer only this PC's address (port 9100, Raw, Generic / Text Only). Bills, token slips and empty test prints are ignored (saved in data\captures).
 
 **Settings** has a new look: grouped cards, ON / OFF switches, a side menu on wide screens and a swipeable bar of pills on tablets.
 
