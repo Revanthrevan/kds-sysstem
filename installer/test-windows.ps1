@@ -95,5 +95,8 @@ if (-not (Until 15 { Up })) { Start-Process "$app\SmashBoard.exe" '/startup' }
 Check 'its own orders and PIN are back' (Until 30 { $t = (Invoke-RestMethod "$base/api/login" -Method Post -ContentType 'application/json' -Body '{"name":"Admin","pin":"246810"}').token; (Invoke-RestMethod "$base/api/screens" -Headers @{ Authorization = "Bearer $t" }).kots_today -ge 1 })
 Check 'its printer sends to this PC again' ((Get-PrinterPort -Name (Get-Printer -Name 'SmashKDS').PortName).PrinterHostAddress -eq '127.0.0.1')
 Start-Process "$app\Uninstall.exe" -ArgumentList '/S' -Wait
-Check 'uninstall leaves no printer or port behind' (Until 40 { -not (Get-Printer -Name 'SmashKDS' -ErrorAction SilentlyContinue) -and -not (Get-PrinterPort -Name 'SmashBoard_*' -ErrorAction SilentlyContinue) })
+function Left { @(Get-Printer | Where-Object PortName -like 'SmashBoard_*') + @(Get-PrinterPort | Where-Object Name -like 'SmashBoard_*') }
+$clean = Until 40 { -not (Left) }
+if (-not $clean) { Left | Format-List Name, PortName, JobCount | Out-Host; Get-PrinterPort | Where-Object Name -like 'SmashBoard_*' | ForEach-Object { try { Remove-PrinterPort -Name $_.Name } catch { Write-Host "RESULT: $($_.Exception.Message)" } } }
+Check 'uninstall leaves no printer or port behind' $clean
 Write-Host 'All installer checks passed.'
