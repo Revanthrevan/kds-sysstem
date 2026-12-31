@@ -8,7 +8,7 @@
 <script>try{var t=localStorage.getItem("sb_theme");document.documentElement.dataset.theme=t==="light"||t==="dark"?t:(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark")}catch(e){}</script>
 <link rel="stylesheet" href="app.css">
 </head>
-<body>
+<body class="on-board">
 <header class="bar">
   <div class="brand">
     <h1>Smash Board</h1>
@@ -28,13 +28,7 @@
 
 <div class="offline-bar warn" id="ipAlert" role="alert" hidden></div>
 
-<div class="layout" id="boardView">
-  <div>
-    <main class="board" id="board"></main>
-    <p class="empty" id="empty"><strong>No open orders</strong>New orders show up here the moment they are sent to the kitchen.</p>
-  </div>
-  <aside class="prod" id="prod" aria-label="What to cook"></aside>
-</div>
+<main class="kb" id="boardView" aria-label="Orders"><div class="k-cols" id="board"></div></main>
 <div class="settings" id="settingsView" hidden></div>
 <button class="corner" id="corner" type="button" aria-label="Admin" tabindex="-1"></button>
 <div class="toasts" id="toasts" aria-live="polite"></div>

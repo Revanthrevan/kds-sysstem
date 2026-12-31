@@ -12,7 +12,8 @@ function show() {
   if (onSettings) { $('navBoard').removeAttribute('aria-current'); $('navSettings').setAttribute('aria-current', 'page'); }
   else { $('navSettings').removeAttribute('aria-current'); $('navBoard').setAttribute('aria-current', 'page'); }
   document.title = onSettings ? 'Settings · Smash Board' : 'Smash Board';
-  if (onSettings) SB.renderSettings(m[1]); else { SB.reloadProd && SB.reloadProd(); }
+  document.body.classList.toggle('on-board', !onSettings);
+  if (onSettings) SB.renderSettings(m[1]);
   current = hash;
 }
 
@@ -34,7 +35,7 @@ function paintWho() {
   $('toolsBtn').hidden = SB.canDo('admin');
   bumpAdminIdle();
 }
-SB.refreshState = async () => { try { const st = await SB.api('GET', '/api/state'); SB.perms = st.perms; SB.setColumns && SB.setColumns(st.kds_columns); paintWho(); } catch (e) {} };
+SB.refreshState = async () => { try { const st = await SB.api('GET', '/api/state'); SB.perms = st.perms; paintWho(); } catch (e) {} };
 SB.onAuth(() => { paintWho(); if (!$('settingsView').hidden && SB.canDo('admin')) SB.renderSettings((location.hash.match(/^#\/settings\/(\w+)/) || [])[1]); });
 
 // admin access: tap the top-right corner 7 times or more in a row (each tap within 1.5 s of the last), then the admin PIN.
@@ -56,11 +57,11 @@ $('toolsBtn').addEventListener('click', () => {
   const tools = SB.modal({ title: 'Tools', build: async body => {
     const pr = h('button', 'btn', 'Print a production slip'); pr.type = 'button'; pr.style.cssText = 'display:block;width:100%;margin-bottom:12px'; pr.addEventListener('click', () => { tools.close(); SB.printSlipDialog().catch(e => SB.toast(e.message)); }); body.append(pr);
     const st = await SB.api('GET', '/api/state'); SB.perms = st.perms;
-    if (st.perms.menu) { const b = h('button', 'btn', 'Add a dosa to the menu'); b.type = 'button'; b.style.cssText = 'display:block;width:100%;margin-bottom:12px'; b.addEventListener('click', () => SB.addMenuItemDialog('', () => SB.reloadProd && SB.reloadProd())); body.append(b); }
+    if (st.perms.menu) { const b = h('button', 'btn', 'Add a dosa to the menu'); b.type = 'button'; b.style.cssText = 'display:block;width:100%;margin-bottom:12px'; b.addEventListener('click', () => SB.addMenuItemDialog('', () => {})); body.append(b); }
     if (st.perms.tawas) {
       const tawas = await SB.api('GET', '/api/tawas'); body.append(h('strong', null, 'Tawas'));
       for (const t of tawas) { const r = h('div', 'row'); r.style.margin = '6px 0'; const c = h('input'); c.type = 'checkbox'; c.checked = t.active; c.style.cssText = 'width:24px;height:24px';
-        c.addEventListener('change', async () => { try { await SB.api('PUT', `/api/tawas/${t.id}`, { name: t.name, capacity: t.capacity, max_capacity: t.max_capacity, sort: t.sort, active: c.checked }); SB.toast(`${t.name} ${c.checked ? 'on' : 'off'}`); SB.reloadProd && SB.reloadProd(); } catch (e) { c.checked = !c.checked; SB.toast(e.message); } });
+        c.addEventListener('change', async () => { try { await SB.api('PUT', `/api/tawas/${t.id}`, { name: t.name, capacity: t.capacity, max_capacity: t.max_capacity, sort: t.sort, active: c.checked }); SB.toast(`${t.name} ${c.checked ? 'on' : 'off'}`); } catch (e) { c.checked = !c.checked; SB.toast(e.message); } });
         r.append(c, h('span', null, t.name)); body.append(r); }
     }
     if (st.perms.tv) {
@@ -73,14 +74,14 @@ $('toolsBtn').addEventListener('click', () => {
 });
 
 async function start() {
-  try { const st = await SB.api('GET', '/api/state'); SB.perms = st.perms; SB.setColumns && SB.setColumns(st.kds_columns); } catch (e) {}
+  try { const st = await SB.api('GET', '/api/state'); SB.perms = st.perms; } catch (e) {}
   paintWho(); show();
 }
 start();
 
 // if this PC's network address changed, the Petpooja printer and the TV point at the old one: say so on every screen
 async function checkIpAlert() {
-  try { const st = await SB.api('GET', '/api/state'), el = $('ipAlert'); SB.perms = st.perms; paintWho(); SB.setColumns && SB.setColumns(st.kds_columns);
+  try { const st = await SB.api('GET', '/api/state'), el = $('ipAlert'); SB.perms = st.perms; paintWho();
     if (st.build !== SB.BUILD) { el.textContent = 'The program on the kitchen PC is older than this page. Close its black window and double-click start.bat again. Until then some buttons will not work.'; el.hidden = false; }
     else if (st.ip_alert) { el.textContent = `This PC's network address changed from ${st.ip_alert.from} to ${st.ip_alert.to}. New orders and the TV will not connect until the admin follows Settings > Screens & Connection.`; el.hidden = false; } else el.hidden = true; } catch (e) {}
 }

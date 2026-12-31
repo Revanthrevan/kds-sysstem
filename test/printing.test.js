@@ -6,17 +6,10 @@ const dbm = require('../src/db');
 const batches = require('../src/batches');
 const printers = require('../src/printers');
 const printjobs = require('../src/printjobs');
-const { freshDb, fakePrinter, seedOrder, startApi } = require('./helpers');
+const { freshDb, fakePrinter, seedOrder, slipRecord, startApi } = require('./helpers');
 
 const user = { name: 'Dosa Master' };
-function readyBatch(db, status = 'CONFIRMED') {
-  seedOrder(db);
-  const [d] = batches.suggest(db);
-  const b = batches.createBatch(db, 'm', d);
-  batches.transition(db, 'm', b.id, 'confirm');
-  if (status === 'STARTED') batches.transition(db, 'm', b.id, 'start');
-  return b;
-}
+const readyBatch = slipRecord;
 const route = (db, p, extra = {}) => printers.saveRoute(db, 'a', { name: 'Dosa printer', printer_identifier: p.address, paper_width: '80mm', purpose: 'dosa_production', configuration: { retries: 1, timeoutMs: 1500 }, ...extra });
 
 test('printer route validation: bad addresses, own listener, A4, paper mismatch', () => {
@@ -55,11 +48,10 @@ test('slip prints to its own printer, separately from KOTs, and changes nothing 
 
 test('a slip needs a confirmed batch and a valid, enabled printer', async () => {
   const db = freshDb(), fp = await fakePrinter();
-  seedOrder(db);
-  const b = batches.createBatch(db, 'm', batches.suggest(db)[0]);          // still PLANNED
+  const b = readyBatch(db, 'PLANNED');
   const r = route(db, fp);
   await assert.rejects(printjobs.printSlip(db, { batchId: b.id, routeId: r.id, user }), /Confirm the batch/);
-  batches.transition(db, 'm', b.id, 'confirm');
+  dbm.run(db, `UPDATE batches SET status = 'COMPLETED' WHERE id = ?`, b.id);
   await assert.rejects(printjobs.printSlip(db, { batchId: b.id, user }), /Choose a printer/);
   printers.saveRoute(db, 'a', { ...r, name: r.name, printer_identifier: r.printer_identifier, is_enabled: false }, r.id);
   await assert.rejects(printjobs.printSlip(db, { batchId: b.id, routeId: r.id, user }), /switched off/);
@@ -160,7 +152,7 @@ test('slip content over the API: the print window learns the setting from /api/s
   assert.equal((await api.call('GET', '/api/state')).body.slip_details, false);
   assert.equal((await api.call('PUT', '/api/settings', { slip_allow_details: true }, api.master)).status, 401);
   const r = await api.call('PUT', '/api/settings', { slip_allow_details: true }, api.admin);
-  assert.equal(r.body.slip_allow_details, true); assert.equal(r.body.auto_assign, true);
+  assert.equal(r.body.slip_allow_details, true);
   assert.equal((await api.call('GET', '/api/state')).body.slip_details, true);
   await api.call('PUT', '/api/settings', { slip_allow_details: false }, api.admin);
   const b = readyBatch(api.db, 'STARTED');

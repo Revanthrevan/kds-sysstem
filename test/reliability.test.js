@@ -74,35 +74,19 @@ test('Screens & Connection says what happened to the last print', async () => {
   await api.close();
 });
 
-test('a dispatched order leaves the batches that have not started; recall brings it back', async () => {
-  const api = await startApi(), open = async () => (await api.call('GET', '/api/production')).body.batches.filter(b => b.status === 'PLANNED').reduce((n, b) => n + b.total, 0);
-  const a = seedOrder(api.db, [['Masala Dosa', '', 5]], 1); seedOrder(api.db, [['Plain Dosa', '', 2]], 2);
-  await api.call('POST', '/api/batches/auto-assign'); assert.equal(await open(), 7);
-  await api.call('POST', '/done?id=' + a.id); assert.equal(await open(), 2);
-  await api.call('POST', '/recall?id=' + a.id); assert.equal(await open(), 7, 'not ready yet: it must be cooked');
-  await api.call('POST', '/ready?id=' + a.id); await api.call('POST', '/done?id=' + a.id);
-  await api.call('POST', '/recall?id=' + a.id); assert.equal(await open(), 2, 'already ready: it is not cooked twice');
-  await api.call('POST', `/item?id=${a.id}&i=0&ready=0`); assert.equal(await open(), 7, 'switched off: cook it again');
-  dbm.run(api.db, 'UPDATE orders SET ready_at = 1 WHERE id = ?', a.id);
-  assert.deepEqual(api.app.autoDispatch(), [a.id]); assert.equal(await open(), 2, 'automatic dispatch too');
+test('dispatch and recall: a ready order comes back ready, an unfinished one comes back where it was', async () => {
+  const api = await startApi(), a = seedOrder(api.db, [['Masala Dosa', '', 5]], 1), see = () => require('../src/orders').shape(api.db, a.id);
+  await api.call('POST', `/api/orders/${a.id}/move`, { items: [0], tawa_id: 1 });
+  await api.call('POST', '/done?id=' + a.id); await api.call('POST', '/recall?id=' + a.id); assert.deepEqual([see().readyAt, see().items[0].tawa], [null, 1]);
+  await api.call('POST', '/ready?id=' + a.id); await api.call('POST', '/done?id=' + a.id); await api.call('POST', '/recall?id=' + a.id); assert.ok(see().readyAt);
+  dbm.run(api.db, 'UPDATE orders SET ready_at = 1 WHERE id = ?', a.id); assert.deepEqual(api.app.autoDispatch(), [a.id], 'automatic dispatch too');
   await api.close();
 });
 
-test('a dosa already cooking stays in its batch when the order is dispatched', async () => {
-  const api = await startApi(), a = seedOrder(api.db, [['Masala Dosa', '', 5]], 1);
-  await api.call('POST', '/api/batches/auto-assign');
-  const b = (await api.call('GET', '/api/production')).body.batches[0], tawa = (await api.call('GET', '/api/tawas')).body.find(t => t.active);
-  assert.equal((await api.call('POST', `/api/batches/${b.id}/begin`, { tawa_id: tawa.id })).status, 200);
-  await api.call('POST', '/done?id=' + a.id);
-  assert.equal((await api.call('GET', '/api/production')).body.batches[0].total, 5);
-  await api.close();
-});
-
-test('adding a dosa to the menu puts the orders already waiting for it into a batch', async () => {
-  const api = await startApi(), raw = kotText(1, [['Ghee Dosa', '', 3]]);
-  api.app.onKot(parseKot(raw), raw);
-  assert.equal((await api.call('GET', '/api/production')).body.batches.length, 0);
-  assert.equal((await api.call('POST', '/api/menu', { name: 'Ghee Dosa' }, api.admin)).status, 200);
-  assert.equal((await api.call('GET', '/api/production')).body.batches[0].total, 3);
+test('adding a dosa to the menu maps the orders already waiting for it', async () => {
+  const api = await startApi(), raw = kotText(1, [['Ghee Dosa', '', 3]]), un = async () => (await api.call('GET', '/api/production')).body.unmapped;
+  api.app.onKot(parseKot(raw), raw); assert.deepEqual(await un(), [{ raw_name: 'Ghee Dosa', qty: 3 }]);
+  assert.equal((await api.call('POST', '/api/menu', { name: 'Ghee Dosa', tawa_ids: [2] }, api.admin)).status, 200);
+  assert.deepEqual(await un(), []); assert.deepEqual(require('../src/orders').openOrders(api.db)[0].items[0].tawas, [2]);
   await api.close();
 });

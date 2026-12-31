@@ -21,7 +21,7 @@ const { createSpeaker } = require('./speaker');
 const petpooja = require('./petpooja');
 const kotslip = require('./kotslip');
 
-const BUILD = 11;   // the pages compare this with their own number: a page newer than the running program tells the person to restart it
+const BUILD = 12;   // the pages compare this with their own number: a page newer than the running program tells the person to restart it
 
 function createApp(db, opts = {}) {
   const publicDir = opts.publicDir || path.join(__dirname, '..', 'public');
@@ -32,37 +32,19 @@ function createApp(db, opts = {}) {
   const labelOf = oid => { const o = orders.shape(db, oid); return o ? String(o.token || o.kotNo || o.id) : String(oid); };
   const readyVoice = (oid, was) => { if (!was && isReady(oid)) speaker.press(oid, labelOf(oid), { byReady: true }); };   // only speaks when "also announce when marked ready" is on
   const refresh = topic => send('refresh', { topic });
+  const update = oid => { const o = orders.shape(db, oid); if (o && !o.done) send('update', o); };      // one order changed: every board redraws it
+  const updateAll = () => send('orders', orders.openOrders(db));                                        // the menu or the tawas changed
   const deps = { send: opts.sender, kotPort: opts.kotPort || 9100 };
   const voice = speech.create(opts.speechEngine);   // sound files for TVs that cannot speak by themselves
   const bootId = Date.now();                       // changes whenever the program restarts: a TV that sees a new one reloads itself
   const lanIps = () => (opts.ips ? opts.ips() : screens.lanIps());
 
-  // ---- production view: what is waiting, what is running ----
-  function production() {
-    const pend = orders.pendingItems(db);
-    const byVariety = new Map(), unmapped = new Map();
-    for (const p of pend) {
-      if (!p.menu_item_id) { const u = unmapped.get(p.raw_name) || { raw_name: p.raw_name, qty: 0 }; u.qty += p.remaining; unmapped.set(p.raw_name, u); continue; }
-      if (!p.production) continue;
-      const v = byVariety.get(p.menu_item_id) || { menu_item_id: p.menu_item_id, variety: p.variety, remaining: 0, items: [] };
-      v.remaining += p.remaining;
-      v.items.push({ order_item_id: p.order_item_id, order_id: p.order_id, token: p.token, kot_no: p.kot_no, customer: p.customer, note: p.note, remaining: p.remaining, held: !!p.held });
-      byVariety.set(p.menu_item_id, v);
-    }
-    const bs = batches.listBatches(db).map(b => {   // last slip sent for each batch, so the board can show it (no slip content here)
-      const j = all(db, `SELECT id, status, created_at FROM print_jobs WHERE production_batch_id = ? AND status != 'PREVIEWED' ORDER BY id DESC`, b.id);
-      return { ...b, cannot: b.status === 'PLANNED' ? batches.cannotCook(db, b.id) : [], last_print: j[0] ? { id: j[0].id, status: j[0].status, at: j[0].created_at, count: j.length } : null };
-    });
-    return { tawas: tawas.list(db), batches: bs, pending: [...byVariety.values()], unmapped: [...unmapped.values()], auto_assign: getSetting(db, 'auto_assign', true) !== false, limits: batches.limits(db), hints: batches.hints(db), previous: batches.previousOrders(db) };
-  }
+  // ---- dosas the menu does not know yet, and the last slip records ----
+  const production = () => ({ tawas: tawas.list(db), batches: batches.listBatches(db), unmapped: orders.unmapped(db) });
 
-  // a failure here must never lose an order or a saved change
-  const assignWaiting = () => { try { batches.autoAssign(db); } catch (e) { console.error('auto-assign:', e.message); } };
-  const regroup = () => { try { batches.regroup(db); } catch (e) { console.error('regroup:', e.message); } };
-  // hand an order over: it leaves the board, the TV and every batch that has not started
+  // hand an order over: it leaves the board and the TV
   function dispatch(oid) {
     if (!orders.markDone(db, oid)) return false;
-    try { batches.releaseOrder(db, oid); batches.regroup(db); } catch (e) { console.error('dispatch:', e.message); }
     send('done', { id: oid }); return true;
   }
 
@@ -78,7 +60,7 @@ function createApp(db, opts = {}) {
     const r = display.saveConfig(db, c.user.name, c.body || {}); send('refresh', { topic: 'display' }); return r; });
   // lets the admin hear and see how an announcement looks on the TV (number 0)
   route('POST', '/api/display/test', 'admin', () => { send('announce', { id: 0, label: '0' }); speaker.press('test', '0'); return { ok: true }; });
-  route('GET', '/api/state', null, () => ({ build: BUILD, kds_columns: kdsColumns(), outlet_name: getSetting(db, 'outlet_name', ''), time: Date.now(), ip_alert: getSetting(db, 'ip_alert', null), slip_details: getSetting(db, 'slip_allow_details', false) === true, perms: auth.perms(db) }));
+  route('GET', '/api/state', null, () => ({ build: BUILD, outlet_name: getSetting(db, 'outlet_name', ''), time: Date.now(), ip_alert: getSetting(db, 'ip_alert', null), slip_details: getSetting(db, 'slip_allow_details', false) === true, perms: auth.perms(db) }));
   // screens and connection: the links other screens need, the printer address, and whether orders are arriving
   route('GET', '/api/screens', 'admin', () => {
     const live = [...clients];
@@ -92,42 +74,25 @@ function createApp(db, opts = {}) {
   route('GET', '/api/catalog', null, () => ({ fields: FIELDS, formats: FORMATS, paper: Object.fromEntries(Object.entries(PAPER).map(([k, v]) => [k, { cols: v.cols, thermal: v.thermal }])) }));
 
   route('GET', '/api/menu', null, () => menu.listMenu(db));
-  route('POST', '/api/menu', 'perm:menu', c => { const r = menu.saveMenuItem(db, c.user.name, c.body); assignWaiting(); refresh('production'); send('refresh', { topic: 'menu' }); return r; });
-  route('PUT', '/api/menu/:id', 'perm:menu', c => { const r = menu.saveMenuItem(db, c.user.name, c.body, id(c)); assignWaiting(); refresh('production'); send('refresh', { topic: 'menu' }); return r; });
+  route('POST', '/api/menu', 'perm:menu', c => { const r = menu.saveMenuItem(db, c.user.name, c.body); refresh('production'); send('refresh', { topic: 'menu' }); updateAll(); return r; });
+  route('PUT', '/api/menu/:id', 'perm:menu', c => { const r = menu.saveMenuItem(db, c.user.name, c.body, id(c)); refresh('production'); send('refresh', { topic: 'menu' }); updateAll(); return r; });
 
   route('GET', '/api/tawas', null, () => tawas.list(db));
-  route('POST', '/api/tawas', 'perm:tawas', c => { const r = tawas.save(db, c.user.name, c.body); batches.autoAssign(db); refresh('production'); return r; });
-  route('PUT', '/api/tawas/:id', 'perm:tawas', c => { const r = tawas.save(db, c.user.name, c.body, id(c)); batches.autoAssign(db); refresh('production'); return r; });
+  route('POST', '/api/tawas', 'perm:tawas', c => { const r = tawas.save(db, c.user.name, c.body); refresh('production'); updateAll(); return r; });
+  route('PUT', '/api/tawas/:id', 'perm:tawas', c => { const r = tawas.save(db, c.user.name, c.body, id(c)); refresh('production'); updateAll(); return r; });
+  route('POST', '/api/tawas/:id/slip', 'master', c => batches.slipBatch(db, c.user.name, id(c)));
 
   route('GET', '/api/production', null, () => production());
-  route('POST', '/api/batches/suggest', 'master', () => batches.suggest(db));
-  // the tawa flow: new orders fall into each tawa's next batch; the person can assign, move, and start preparing
-  route('POST', '/api/batches/auto-assign', 'master', c => { const r = batches.autoAssign(db, c.user.name, { force: true }); refresh('production'); return { assigned: r.reduce((n, m) => n + m.qty, 0) }; });
-  route('POST', '/api/orders/:id/assign', 'master', c => { const r = batches.assignOrder(db, c.user.name, id(c), c.body.batch_id); refresh('production'); return r; });
-  route('POST', '/api/batches/:id/begin', 'master', c => {
-    const r = batches.begin(db, c.user.name, id(c), c.body.tawa_id, { finishPrevious: c.body.finish_previous === true, leaveOthers: c.body.leave_others === true });
-    for (const o of r.readied) for (const i of o.changed) send('item', { id: o.id, i, ready: true }); for (const o of r.readied) readyVoice(o.id, false);     // the board and the TV see the earlier orders turn ready
-    regroup(); refresh('production'); return r; });
-  route('POST', '/api/batches/:id/undo-begin', 'master', c => { const r = batches.unbegin(db, c.user.name, id(c)); regroup(); refresh('production'); return r; });
-  // Ready for a whole tawa. What it changed is kept for a while, so Undo takes back exactly that.
-  const finished = new Map();
-  route('POST', '/api/batches/:id/finish', 'master', c => {
-    const r = batches.finish(db, c.user.name, id(c)), full = r.changed.filter(o => isReady(o.id));
-    finished.set(id(c), r.changed); if (finished.size > 50) finished.delete(finished.keys().next().value);
-    for (const o of r.changed) for (const i of o.items) send('item', { id: o.id, i, ready: true });
-    for (const o of full) readyVoice(o.id, false);
-    regroup(); refresh('production'); return { batch: r.batch, ready: full.map(o => labelOf(o.id)) }; });
-  route('POST', '/api/batches/:id/undo-finish', 'master', c => {
-    if (!finished.has(id(c))) throw bad('This can no longer be undone');
-    const r = batches.unfinish(db, c.user.name, id(c), finished.get(id(c))); finished.delete(id(c));
-    for (const o of r.changed) for (const i of o.items) send('item', { id: o.id, i, ready: false });
-    regroup(); refresh('production'); return r.batch; });
-  // the customer who asked to wait wants it now: back into the queue, at the place its age gives it
+  // the board's columns: put dosas of an order on a tawa, or back to New (tawa_id null)
+  route('POST', '/api/orders/:id/move', 'master', c => {
+    const to = c.body.tawa_id === null || c.body.tawa_id === undefined ? null : Number(c.body.tawa_id), was = orders.shape(db, id(c)), r = orders.moveItems(db, id(c), c.body.items, to);
+    audit(db, c.user.name, 'order_move', 'order', id(c), { items: c.body.items, tawa_id: to });
+    if (was.held && !r.held) send('held', { id: r.id, held: false });
+    update(r.id); refresh('production'); return r; });
+  // the customer who asked to wait wants it now: back to New, at the place its age gives it
   route('POST', '/api/orders/:id/resume', 'master', c => {
     if (!orders.hold(db, id(c), false)) throw bad('That order is not open any more');
-    batches.autoAssign(db, c.user.name, { force: true }); regroup();
-    audit(db, c.user.name, 'order_resume', 'order', id(c), null); send('held', { id: id(c), held: false }); refresh('production'); return { ok: true }; });
-  // the customer asked to wait, or cancelled: the order leaves its batch
+    audit(db, c.user.name, 'order_resume', 'order', id(c), null); send('held', { id: id(c), held: false }); update(id(c)); refresh('production'); return { ok: true }; });
   // the one KOT-printing setting: automatic printing ON / OFF (prints on this PC's default Windows printer)
   // ---- where orders come from: the KOT the POS prints to this PC ('kot'), or the Petpooja Global API webhook ('webhook'). Only the chosen one creates orders; the other is received and ignored, so nothing is ever doubled. ----
   const sourceOf = () => (getSetting(db, 'order_source', 'kot') === 'webhook' ? 'webhook' : 'kot');
@@ -157,18 +122,15 @@ function createApp(db, opts = {}) {
     setSetting(db, 'kot_print', { ...cur, enabled, cols });
     audit(db, c.user.name, 'settings_update', 'settings', 'kot_print', { enabled, cols }); return { enabled, cols, last: lastKotPrint };
   });
-  route('POST', '/api/orders/:id/later', 'master', c => { const r = batches.pullOrder(db, c.user.name, id(c), 'later'); regroup(); send('held', { id: r.order_id, held: true }); refresh('production'); return r; });
-  route('POST', '/api/orders/:id/cancel', 'master', c => { const r = batches.pullOrder(db, c.user.name, id(c), 'cancel'); regroup(); send('done', { id: r.order_id }); refresh('production'); return r; });
-  route('POST', '/api/batches/:id/move', 'master', c => { const r = batches.moveOrder(db, c.user.name, id(c), c.body.order_id, c.body.to_batch_id || null); refresh('production'); return r; });
-  route('POST', '/api/batches/:id/fill', 'master', c => { const r = batches.fillFrom(db, c.user.name, id(c), c.body.order_id); refresh('production'); return r; });
-  route('POST', '/api/batches', 'master', c => { const r = batches.createBatch(db, c.user.name, c.body); refresh('production'); return r; });
-  route('PUT', '/api/batches/:id', 'master', c => { const r = batches.updateBatch(db, c.user.name, id(c), c.body); refresh('production'); return r; });
+  // the customer asked to wait, or cancelled. Its dosas leave the tawas; a cancelled order can be brought back from Past orders.
+  const pull = (c, action, fn) => { if (!orders.isOpen(db, id(c))) throw bad('That order is not open any more'); fn(db, id(c), true); audit(db, c.user.name, action, 'order', id(c), null); return { order_id: id(c) }; };
+  route('POST', '/api/orders/:id/later', 'master', c => { const r = pull(c, 'order_later', orders.hold); send('held', { id: r.order_id, held: true }); update(r.order_id); refresh('production'); return r; });
+  route('POST', '/api/orders/:id/cancel', 'master', c => { const r = pull(c, 'order_cancel', orders.cancel); send('done', { id: r.order_id }); refresh('production'); return r; });
   route('POST', '/api/batches/:id/print', 'master', async c => {
     const r = await printjobs.printSlip(db, { batchId: id(c), templateId: c.body.templateId, content: c.body.content, routeId: c.body.routeId, copies: c.body.copies, idempotencyKey: c.body.idempotencyKey, user: c.user }, deps);
     refresh('print'); return r;
   });
   route('GET', '/api/batches/:id/slip-preview', 'master', c => printjobs.preview(db, { template: printjobs.effectiveTemplate(db, templates.pickForPrint(db, c.query.get('templateId') && Number(c.query.get('templateId'))), c.query.get('content')), batchId: id(c) }));
-  route('POST', '/api/batches/:id/:action', 'master', c => { const r = batches.transition(db, c.user.name, id(c), c.params.action); if (['complete', 'cancel'].includes(c.params.action)) batches.autoAssign(db); refresh('production'); return r; });
 
   route('GET', '/api/templates', 'master', () => templates.list(db));
   route('POST', '/api/templates', 'admin', c => { const r = templates.create(db, c.user.name, c.body); refresh('templates'); return r; });
@@ -202,23 +164,13 @@ function createApp(db, opts = {}) {
   });
 
   route('GET', '/api/audit', 'admin', () => listAudit(db, { limit: 300 }));
-  const kdsColumns = () => { const n = getSetting(db, 'kds_columns', 0); return Number.isInteger(n) && n >= 0 && n <= 6 ? n : 0; };   // 0 = automatic by screen width
-  const settingsView = () => ({ kds_columns: kdsColumns(), outlet_name: getSetting(db, 'outlet_name', ''), auto_assign: getSetting(db, 'auto_assign', true) !== false, slip_allow_details: getSetting(db, 'slip_allow_details', false) === true, limits: batches.limits(db), employee_perms: auth.perms(db) });
+  const settingsView = () => ({ outlet_name: getSetting(db, 'outlet_name', ''), slip_allow_details: getSetting(db, 'slip_allow_details', false) === true, employee_perms: auth.perms(db) });
   route('GET', '/api/settings', 'admin', () => settingsView());
   route('PUT', '/api/settings', 'admin', c => {
-    if (c.body.auto_assign !== undefined) {
-      const on = c.body.auto_assign !== false; setSetting(db, 'auto_assign', on); audit(db, c.user.name, 'settings_update', 'settings', 'auto_assign', { auto_assign: on });
-      if (on) batches.autoAssign(db); refresh('production');
-    }
     if (c.body.slip_allow_details !== undefined) {
       const on = c.body.slip_allow_details === true; setSetting(db, 'slip_allow_details', on); audit(db, c.user.name, 'settings_update', 'settings', 'slip_allow_details', { slip_allow_details: on });
     }
-    if (c.body.kds_columns !== undefined) {
-      const n = Number(c.body.kds_columns); if (!Number.isInteger(n) || n < 0 || n > 6) throw bad('Columns must be Auto (0) or 1 to 6');
-      setSetting(db, 'kds_columns', n); audit(db, c.user.name, 'settings_update', 'settings', 'kds_columns', { kds_columns: n }); refresh('settings');
-    }
     if (c.body.employee_perms) { auth.savePerms(db, c.body.employee_perms); audit(db, c.user.name, 'settings_update', 'settings', 'employee_perms', auth.perms(db)); refresh('settings'); }
-    if (c.body.limits) { batches.saveLimits(db, c.user.name, c.body.limits); batches.autoAssign(db); refresh('production'); }
     if (c.body.outlet_name !== undefined) {
       const name = String(c.body.outlet_name || '').trim().slice(0, 60);
       setSetting(db, 'outlet_name', name); audit(db, c.user.name, 'settings_update', 'settings', 'outlet_name', { outlet_name: name });
@@ -231,14 +183,15 @@ function createApp(db, opts = {}) {
   route('POST', '/item', null, c => {
     const oid = Number(c.query.get('id')), i = Number(c.query.get('i')), ready = c.query.get('ready') === '1';
     const was = isReady(oid);
-    if (!orders.setItemReady(db, oid, i, ready)) throw new HttpError(404, 'Not found');
-    send('item', { id: oid, i, ready }); readyVoice(oid, was); regroup(); refresh('production'); return null;
+    const changed = ready ? orders.readyItem(db, oid, i) : orders.setItemReady(db, oid, i, false) && [i];
+    if (!changed) throw new HttpError(404, 'Not found');
+    for (const k of changed) send('item', { id: oid, i: k, ready }); readyVoice(oid, was); update(oid); refresh('production'); return null;
   });
   // a ready order: all its switches on at once (it stays on the board until dispatched)
   route('POST', '/ready', null, c => {
     const oid = Number(c.query.get('id')), was = isReady(oid), changed = orders.markAllReady(db, oid);
     if (!changed) throw new HttpError(404, 'Not found');
-    for (const i of changed) send('item', { id: oid, i, ready: true }); readyVoice(oid, was); regroup(); refresh('production'); return null;
+    for (const i of changed) send('item', { id: oid, i, ready: true }); readyVoice(oid, was); update(oid); refresh('production'); return null;
   });
   // call a ready number on the TV again (or for the first time)
   route('POST', '/announce', null, c => {
@@ -253,7 +206,6 @@ function createApp(db, opts = {}) {
   route('POST', '/recall', null, c => {
     const o = orders.recall(db, Number(c.query.get('id')));
     if (!o) throw new HttpError(404, 'Not found');
-    try { batches.autoAssign(db); } catch (e) { console.error('auto-assign:', e.message); }   // a recalled cancelled order needs a batch again
     send('order', o); refresh('production'); audit(db, 'kitchen screen', 'order_recall', 'order', o.id, null); return o;
   });
   route('GET', '/ping', null, () => ({ kds: true, prints }));   // prints: how many arrived since the start (a second POS uses it to check its connection)
@@ -332,7 +284,6 @@ function createApp(db, opts = {}) {
     if (seen) { lastWebhook = { at: Date.now(), ok: true, note: `Bill ${r.parsed.kotNo} repeated, ignored` }; return { ok: true, duplicate: true, id: seen.id }; }
     if (!r.parsed.items.length) { lastWebhook = { at: Date.now(), ok: true, note: `Bill ${r.parsed.kotNo} has no items` }; return { ok: true, ignored: 'empty' }; }
     const o = orders.ingest(db, { ...r.parsed, externalId: r.externalId });
-    try { batches.autoAssign(db); } catch (e) { console.error('auto-assign:', e.message); }
     send('order', o); refresh('production');
     // there is no printed KOT to copy in this mode, so the KOT is drawn in the same layout as Petpooja's and printed once
     if (kotPrintCfg().enabled) forwardKot(o.id, kotslip.render(o, { cols: kotPrintCfg().cols || 48 })).catch(() => {});
@@ -397,7 +348,7 @@ function createApp(db, opts = {}) {
     if (raw && !parsed.raw) parsed = { ...parsed, raw };
     const o = orders.ingest(db, parsed);
     seenPrint(raw, 'order', `KOT ${o.kotNo || o.id} received (${o.items.length} items)`);
-    assignWaiting();
+   
     send('order', o);
     refresh('production');
     // A KOT that arrives as plain text (the "kds" Text Only driver, as in a real capture) has lost the POS layout: every word is its own line.

@@ -67,21 +67,19 @@ test('display settings: public read, admin-only write, validated', async () => {
 });
 
 test('customer asked later: the number stays on the TV as "later", with no countdown, and does not delay the others', () => {
-  const db = freshDb(); const batches = require('../src/batches');
+  const db = freshDb();
   const a = seedOrder(db, [['Masala Dosa', '', 2]], 1), b = seedOrder(db, [['Plain Dosa', '', 2]], 2);
   const now = Date.now(), before = display.compute(db, now).orders.find(o => o.id === b.id).eta;
-  batches.autoAssign(db); batches.begin(db, 'x', require('../src/batches').listBatches(db)[0].id, 1);
-  batches.pullOrder(db, 'x', a.id, 'later');
+  require('../src/orders').hold(db, a.id, true);
   const r = display.compute(db), ao = r.orders.find(o => o.id === a.id), bo = r.orders.find(o => o.id === b.id);
   assert.equal(ao.state, 'later'); assert.equal(ao.eta, undefined);
   assert.ok(bo.ahead === 0, 'the held order is not counted ahead of order 2');
 });
 
 test('customer asked later: the TV shows the number as on hold and it adds no waiting time', () => {
-  const batches = require('../src/batches');
-  const db = freshDb(); const a = seedOrder(db, [['Masala Dosa', '', 6]], 1), b = seedOrder(db, [['Plain Dosa', '', 2]], 2); batches.autoAssign(db);
+  const db = freshDb(); const a = seedOrder(db, [['Masala Dosa', '', 6]], 1), b = seedOrder(db, [['Plain Dosa', '', 2]], 2);
   const now = Date.now(), before = display.compute(db, now).orders.find(o => o.id === b.id).eta;
-  batches.pullOrder(db, 'x', a.id, 'later');
+  require('../src/orders').hold(db, a.id, true);
   const r = display.compute(db, now), held = r.orders.find(o => o.id === a.id);
   assert.equal(held.state, 'later'); assert.equal(held.eta, undefined);
   assert.ok(r.orders.find(o => o.id === b.id).eta <= before + 1000, 'the order behind it does not wait for the held one');

@@ -16,13 +16,21 @@ function ingest(db, parsed) {
   });
 }
 
+// tawas that may cook a dosa: the ones chosen in the menu, or any active one (also when the chosen ones are all switched off, so an order never gets stuck)
+function allowedTawas(active, tawaIds) {
+  const own = tawaIds ? JSON.parse(tawaIds).filter(id => active.includes(id)) : [];
+  return own.length ? own : active;
+}
+const activeTawas = db => all(db, 'SELECT id FROM tawas WHERE active = 1 ORDER BY sort, id').map(t => t.id);
+
 // the shape the kitchen screen draws (same fields as the first version of the bridge)
 function shape(db, id) {
   const o = get(db, 'SELECT * FROM orders WHERE id = ?', id);
   if (!o) return null;
-  const items = all(db, `SELECT oi.id, oi.qty, oi.raw_name AS name, oi.note, oi.ready, oi.menu_item_id AS menuItemId, m.production AS production
+  const active = activeTawas(db);
+  const items = all(db, `SELECT oi.id, oi.qty, oi.raw_name AS name, oi.note, oi.ready, oi.menu_item_id AS menuItemId, m.production AS production, oi.tawa_id AS tawa, oi.tawa_at AS tawaAt, m.display_name AS variety, m.tawa_ids
     FROM order_items oi LEFT JOIN menu_items m ON m.id = oi.menu_item_id WHERE oi.order_id = ? ORDER BY oi.id`, id)
-    .map(i => ({ ...i, ready: !!i.ready, production: i.production == null ? null : !!i.production }));
+    .map(({ tawa_ids, ...i }) => ({ ...i, tawas: allowedTawas(active, tawa_ids), ready: !!i.ready, production: i.production == null ? null : !!i.production }));
   return { id: o.id, receivedAt: o.received_at, kotNo: o.kot_no, token: o.token, customer: o.customer, table: o.table_no, type: o.order_type,
     items, lines: JSON.parse(o.source_lines), image: o.image, unreadable: !!o.unreadable, done: o.status !== 'open', cancelled: o.status === 'cancelled', held: !!o.held, readyAt: o.ready_at || null, doneAt: o.done_at || null };
 }
@@ -49,6 +57,39 @@ function setItemReady(db, orderId, index, ready) {
   return true;
 }
 
+// READY on one dosa. Items no tawa makes (coffee) turn ready with the order's last dosa. Returns the positions that changed, or null.
+function readyItem(db, orderId, index) {
+  return tx(db, () => {
+    if (!setItemReady(db, orderId, index, true)) return null;
+    const rows = all(db, 'SELECT oi.ready, m.production FROM order_items oi LEFT JOIN menu_items m ON m.id = oi.menu_item_id WHERE oi.order_id = ? ORDER BY oi.id', orderId);
+    const rest = rows.map((r, i) => (r.ready ? -1 : i)).filter(i => i >= 0);
+    if (rows[index].production === 0 || !rest.every(i => rows[i].production === 0)) return [index];
+    for (const i of rest) setItemReady(db, orderId, i, true);
+    return [index, ...rest];
+  });
+}
+
+// Put dosas of an order on a tawa, or back to New (tawaId null). Works at any time, also while the tawa is already cooking (dosas made extra).
+function moveItems(db, orderId, indexes, tawaId) {
+  return tx(db, () => {
+    if (!isOpen(db, orderId)) throw bad('That order is not open any more');
+    const rows = all(db, 'SELECT oi.id, oi.ready, oi.raw_name, m.tawa_ids, m.production FROM order_items oi LEFT JOIN menu_items m ON m.id = oi.menu_item_id WHERE oi.order_id = ? ORDER BY oi.id', orderId);
+    const active = activeTawas(db);
+    if (!Array.isArray(indexes) || !indexes.length || indexes.some(i => !Number.isInteger(i) || !rows[i])) throw bad('Choose the dosas to move');
+    if (tawaId !== null && !active.includes(tawaId)) throw bad('That tawa is switched off');
+    for (const i of indexes) {
+      const r = rows[i];
+      if (r.ready) throw bad(`${r.raw_name} is already ready`);
+      if (tawaId !== null && (r.production === 0 || !allowedTawas(active, r.tawa_ids).includes(tawaId))) throw bad(`${r.raw_name} is not made on that tawa`);
+      run(db, 'UPDATE order_items SET tawa_id = ?, tawa_at = ? WHERE id = ?', tawaId, tawaId === null ? null : Date.now(), r.id);
+    }
+    if (tawaId !== null) hold(db, orderId, false);          // it is being cooked, so the customer is not waiting any more
+    return shape(db, orderId);
+  });
+}
+const isOpen = (db, id) => !!get(db, `SELECT id FROM orders WHERE id = ? AND status = 'open'`, id);
+const clearTawa = (db, id) => run(db, 'UPDATE order_items SET tawa_id = NULL, tawa_at = NULL WHERE order_id = ? AND ready = 0', id);
+
 // every switch on at once; returns the positions that changed, or null if the order is not open
 function markAllReady(db, orderId) {
   if (!get(db, `SELECT id FROM orders WHERE id = ? AND status = 'open'`, orderId)) return null;
@@ -67,9 +108,10 @@ function markDone(db, id) {
 
 // the customer cancelled: the order leaves the board and the TV, and can be recalled from Past orders like a dispatched one
 function cancel(db, id) {
+  clearTawa(db, id);
   return run(db, `UPDATE orders SET status = 'cancelled', done_at = ?, ready_at = NULL, held = 0 WHERE id = ? AND status = 'open'`, Date.now(), id).changes > 0;
 }
-const hold = (db, id, on) => run(db, `UPDATE orders SET held = ? WHERE id = ? AND status = 'open'`, on ? 1 : 0, id).changes > 0;
+const hold = (db, id, on) => { if (on) clearTawa(db, id); return run(db, `UPDATE orders SET held = ? WHERE id = ? AND status = 'open'`, on ? 1 : 0, id).changes > 0; };
 
 // recently dispatched or cancelled orders, newest first, so one can be brought back
 function recent(db, now = Date.now(), hours = 3, limit = 30) {
@@ -88,19 +130,8 @@ function dueForDispatch(db, now, minutes) {
   return all(db, `SELECT id FROM orders WHERE status = 'open' AND ready_at IS NOT NULL AND ready_at <= ?`, now - minutes * 60000).map(r => r.id);
 }
 
-// dosa quantities still waiting for a batch, per order item (a dosa already marked ready needs no cooking)
-function pendingItems(db) {
-  return all(db, `
-    SELECT oi.id AS order_item_id, oi.order_id, oi.raw_name, oi.note, oi.menu_item_id, oi.qty,
-           oi.qty - COALESCE((SELECT SUM(a.qty) FROM batch_allocations a JOIN batches b ON b.id = a.batch_id
-                              WHERE a.order_item_id = oi.id AND b.status != 'CANCELLED'), 0) AS remaining,
-           o.token, o.kot_no, o.customer, o.received_at, o.held, m.display_name AS variety, m.production, m.tawa_ids, m.settings
-    FROM order_items oi JOIN orders o ON o.id = oi.order_id
-    LEFT JOIN menu_items m ON m.id = oi.menu_item_id
-    WHERE o.status = 'open' AND oi.ready = 0
-    ORDER BY o.received_at, oi.id`)
-    .filter(r => r.remaining > 0)
-    .map(r => ({ ...r, tawa_ids: r.tawa_ids ? JSON.parse(r.tawa_ids) : [], settings: r.settings ? JSON.parse(r.settings) : {} }));
-}
+// dosas on open orders that the menu does not know
+const unmapped = db => all(db, `SELECT oi.raw_name, SUM(oi.qty) AS qty FROM order_items oi JOIN orders o ON o.id = oi.order_id
+  WHERE o.status = 'open' AND oi.ready = 0 AND oi.menu_item_id IS NULL GROUP BY oi.raw_name ORDER BY MIN(oi.id)`);
 
-module.exports = { byExternal, ingest, shape, openOrders, setItemReady, markAllReady, markDone, cancel, hold, recent, recall, dueForDispatch, pendingItems };
+module.exports = { isOpen, byExternal, ingest, shape, openOrders, setItemReady, readyItem, moveItems, markAllReady, markDone, cancel, hold, recent, recall, dueForDispatch, unmapped };

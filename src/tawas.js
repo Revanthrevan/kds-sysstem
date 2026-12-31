@@ -20,7 +20,7 @@ function save(db, actor, body, id) {
   if (dup && dup.id !== id) throw bad('A tawa with this name already exists');
   if (id) {
     if (!get(db, 'SELECT id FROM tawas WHERE id = ?', id)) throw bad('Tawa not found');
-    if (!active && get(db, `SELECT id FROM batches WHERE tawa_id = ? AND status IN ('CONFIRMED','STARTED')`, id)) throw bad('This tawa has a running batch. Complete it first.');
+    if (!active && get(db, `SELECT oi.id FROM order_items oi JOIN orders o ON o.id = oi.order_id WHERE o.status = 'open' AND oi.ready = 0 AND oi.tawa_id = ?`, id)) throw bad('Dosas are still cooking on this tawa. Mark them ready first.');
     run(db, 'UPDATE tawas SET name=?, capacity=?, max_capacity=?, active=?, sort=? WHERE id=?', name, cap, maxCap, active, Number(body.sort) || 0, id);
   } else {
     id = Number(run(db, 'INSERT INTO tawas(name, capacity, max_capacity, active, sort) VALUES(?,?,?,?,?)', name, cap, maxCap, active, Number(body.sort) || 0).lastInsertRowid);

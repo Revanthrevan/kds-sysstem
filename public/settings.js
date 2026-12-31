@@ -14,7 +14,7 @@ const split = s => s.split(/[\n,]+/).map(x => x.trim()).filter(Boolean);
 const dirtyGuard = { dirty: false };
 addEventListener('beforeunload', e => { if (dirtyGuard.dirty) { e.preventDefault(); e.returnValue = ''; } });
 
-const SECTIONS = [['menu', 'Menu & Production'], ['tawas', 'Tawa Configuration'], ['templates', 'Production Templates'], ['orders', 'Order Source'], ['printers', 'Printer Configuration'], ['screens', 'Screens & Connection'], ['kitchen', 'Kitchen Screen'], ['display', 'Customer Display'], ['access', 'Access & PIN'], ['history', 'Print History']];
+const SECTIONS = [['menu', 'Menu & Production'], ['tawas', 'Tawa Configuration'], ['templates', 'Production Templates'], ['orders', 'Order Source'], ['printers', 'Printer Configuration'], ['screens', 'Screens & Connection'], ['display', 'Customer Display'], ['access', 'Access & PIN'], ['history', 'Print History']];
 
 SB.renderSettings = async function (section) {
   const root = $('settingsView');
@@ -33,7 +33,7 @@ SB.renderSettings = async function (section) {
     return;
   }
   dirtyGuard.dirty = false;
-  const pages = { menu: menuPage, tawas: tawasPage, templates: templatesPage, orders: orderSourcePage, printers: printersPage, screens: screensPage, kitchen: kitchenPage, display: displayPage, access: accessPage, history: historyPage };
+  const pages = { menu: menuPage, tawas: tawasPage, templates: templatesPage, orders: orderSourcePage, printers: printersPage, screens: screensPage, display: displayPage, access: accessPage, history: historyPage };
   try { await (pages[section] || menuPage)(page); } catch (e) { page.append(E('div', 'card', 'Could not load: ' + e.message)); }
 };
 
@@ -43,17 +43,17 @@ SB.addMenuItemDialog = function (name, saved, existing) {
     const it = existing || { name: name || '', display_name: '', aliases: [], modifiers: [], tawa_ids: [], settings: {}, active: true, production: true };
     const n = inp(it.name), d = inp(it.display_name, { ph: 'Same as name' }), al = h('textarea', 'in'), mo = h('textarea', 'in');
     al.value = it.aliases.join('\n'); mo.value = it.modifiers.join('\n'); al.rows = mo.rows = 3;
-    const mx = inp(it.settings.max_per_batch, { type: 'number', min: 1, max: 99, ph: 'No limit' }), mn = inp(it.settings.prep_minutes, { type: 'number', min: 1, max: 120, ph: 'Optional' }), pc = inp(it.settings.pieces, { type: 'number', min: 1, max: 20, ph: '1' });
+    const pc = inp(it.settings.pieces, { type: 'number', min: 1, max: 20, ph: '1' });
     const act = chk(it.active, 'Active (new orders can use it)'), pr = chk(it.production, 'Cooked on the tawa (turn off for coffee, drinks, sides)');
     const tw = h('div', 'row'); const boxes = tawas.map(t => { const c = chk(it.tawa_ids.includes(t.id), t.name); tw.append(c.label); return [t.id, c.box]; });
     SB.modal({ title: existing ? 'Edit variety' : 'Add variety', build: b => b.append(E('div', 'form',
       E('div', 'form two', lab('Variety name', n), lab('Display name', d)),
       lab('Names as they print from Petpooja (one per line)', al), lab('Supported variations / modifiers (one per line, for example: Extra butter)', mo),
       lab('Can be cooked on (leave all unticked for every tawa)', tw),
-      E('div', 'form two', lab('Max per batch', mx), lab('Cooking time, minutes', mn)), lab('Dosas in one order (2 for a "2pc" variety, leave 1 otherwise)', pc), pr.label, act.label)),
+      lab('Dosas in one order (2 for a "2pc" variety, leave 1 otherwise)', pc), pr.label, act.label)),
       actions: [{ label: 'Cancel', close: true }, { label: 'Save', kind: 'primary', run: async () => {
         const body = { name: n.value, display_name: d.value, aliases: split(al.value), modifiers: split(mo.value), tawa_ids: boxes.filter(([, b]) => b.checked).map(([id]) => id),
-          settings: { max_per_batch: mx.value, prep_minutes: mn.value, pieces: pc.value }, active: act.box.checked, production: pr.box.checked };
+          settings: { ...it.settings, pieces: pc.value }, active: act.box.checked, production: pr.box.checked };
         await SB.api(existing ? 'PUT' : 'POST', existing ? `/api/menu/${existing.id}` : '/api/menu', body); if (saved) saved();
       } }] });
   });
@@ -72,7 +72,7 @@ async function menuPage(page) {
     E('td', null, E('div', 'tags', m.aliases.map(a => h('span', 'chip dim', a)))),
     E('td', null, E('div', 'tags', m.modifiers.map(a => h('span', 'chip dim', a)))),
     E('td', null, m.tawa_ids.length ? m.tawa_ids.map(tname).join(', ') : 'Any'),
-    E('td', null, m.production ? (m.settings.max_per_batch ? `max ${m.settings.max_per_batch}` : 'Tawa') + (m.settings.pieces ? ` · ${m.settings.pieces} dosas each` : '') : 'Not tawa'),
+    E('td', null, m.production ? 'Tawa' + (m.settings.pieces ? ` · ${m.settings.pieces} dosas each` : '') : 'Not tawa'),
     E('td', null, h('span', 'chip ' + (m.active ? 'ok' : 'dim'), m.active ? 'Active' : 'Off')),
     E('td', null, btn('Edit', 'sm', async () => SB.addMenuItemDialog(null, reload, m)))));
   page.append(E('div', 'row', btn('Add variety', 'primary', async () => SB.addMenuItemDialog('', reload))),
@@ -81,21 +81,24 @@ async function menuPage(page) {
 
 /* ---------- Tawa Configuration ---------- */
 async function tawasPage(page) {
-  const [tawas, st] = await Promise.all([SB.api('GET', '/api/tawas'), SB.api('GET', '/api/settings')]);
+  const [tawas, menu, prod] = await Promise.all([SB.api('GET', '/api/tawas'), SB.api('GET', '/api/menu'), SB.api('GET', '/api/production')]);
   const reload = () => SB.renderSettings('tawas');
-  const dlg = t => { const n = inp(t ? t.name : '', { ph: 'For example: Tawa 4' }), c = inp(t ? t.capacity : 12, { type: 'number', min: 1, max: 99 }), ex = inp(t && t.max_capacity > t.capacity ? t.max_capacity - t.capacity : '', { type: 'number', min: 0, max: 50, ph: '0 = none' }), a = chk(t ? t.active : true, 'Active');
-    SB.modal({ title: t ? 'Edit tawa' : 'Add tawa', build: b => b.append(E('div', 'form', lab('Name', n), lab('How many dosas it normally cooks at the same time', c), lab('Extra dosas you can squeeze in by hand (optional)', ex), E('p', 'muted small', 'Example: normal 12 and extra 3 means automatic never goes above 12, but you can put up to 15 by hand. Leave empty if you never want more than the normal number.'), a.label)),
-      actions: [{ label: 'Cancel', close: true }, { label: 'Save', kind: 'primary', run: async () => { await SB.api(t ? 'PUT' : 'POST', t ? `/api/tawas/${t.id}` : '/api/tawas', { name: n.value, capacity: +c.value, max_capacity: ex.value === '' || +ex.value === 0 ? '' : +c.value + +ex.value, active: a.box.checked, sort: t ? t.sort : tawas.length }); reload(); } }] }); };
-  const auto = chk(st.auto_assign, 'Put new orders into the next batch automatically');
-  auto.box.addEventListener('change', async () => { try { await SB.api('PUT', '/api/settings', { auto_assign: auto.box.checked }); SB.toast(auto.box.checked ? 'New orders are assigned automatically' : 'Automatic assignment is off'); } catch (e) { auto.box.checked = !auto.box.checked; SB.toast(e.message); } });
-  const nrm = inp(st.limits.normal, { type: 'number', min: 1, max: 99 }), mx = inp(st.limits.max, { type: 'number', min: 1, max: 99 });
-  page.append(h('h1', null, 'Tawa Configuration'), h('p', 'lead', 'The board shows the oldest dosas as one group. The cook taps the tawa they go on, and Ready when they are cooked. No PIN is needed for that.'),
-    E('div', 'card form', auto.label, E('p', 'muted', 'New orders fill the next group up to the normal size; the rest wait for the group after it. A single big order may stretch a group to the maximum. If you turn this off, the cook adds waiting orders with a button on the board.'),
-      E('div', 'form two', lab('Normal batch size', nrm), lab('Most a batch can stretch to', mx)),
-      E('div', 'row', btn('Save batch size', '', async () => { await SB.api('PUT', '/api/settings', { limits: { normal: +nrm.value, max: +mx.value } }); SB.toast('Saved'); }))),
+  const dlg = t => { const n = inp(t ? t.name : '', { ph: 'For example: Tawa 4' }), c = inp(t ? t.capacity : 12, { type: 'number', min: 1, max: 99 }), a = chk(t ? t.active : true, 'Active');
+    SB.modal({ title: t ? 'Edit tawa' : 'Add tawa', build: b => b.append(E('div', 'form', lab('Name', n), lab('How many dosas it normally cooks at the same time', c), E('p', 'muted small', 'Used for the waiting time on the TV. The board never stops you from putting more on a tawa.'), a.label)),
+      actions: [{ label: 'Cancel', close: true }, { label: 'Save', kind: 'primary', run: async () => { await SB.api(t ? 'PUT' : 'POST', t ? `/api/tawas/${t.id}` : '/api/tawas', { name: n.value, capacity: +c.value, active: a.box.checked, sort: t ? t.sort : tawas.length }); reload(); } }] }); };
+  // one tap says which tawa makes a dosa; a dosa from the orders that is not in the menu yet is added to it
+  const on = tawas.filter(t => t.active);
+  const pick = (name, ids, save) => { const row = E('div', 'tawapick', h('strong', null, name)), chips = h('div', 'row');
+    for (const t of on) { const b = h('button', 'btn sm', t.name), set = ids.includes(t.id); b.type = 'button'; b.setAttribute('aria-pressed', String(set)); if (set) b.classList.add('primary');
+      b.addEventListener('click', async () => { b.disabled = true; try { await save(set ? ids.filter(x => x !== t.id) : [...ids, t.id]); reload(); } catch (e) { b.disabled = false; SB.toast(e.message); } }); chips.append(b); }
+    row.append(chips); return row; };
+  const rows = [...prod.unmapped.map(u => pick(u.raw_name + '  (new)', [], ids => SB.api('POST', '/api/menu', { name: u.raw_name, tawa_ids: ids }))),
+    ...menu.filter(m => m.active && m.production).map(m => pick(m.display_name, m.tawa_ids, ids => SB.api('PUT', `/api/menu/${m.id}`, { ...m, tawa_ids: ids })))];
+  page.append(h('h1', null, 'Tawa Configuration'), h('p', 'lead', 'The board has one column for each tawa that is on. Switch off the ones you do not use.'),
+    E('div', 'card', E('strong', null, 'Which tawa makes which dosa'), E('p', 'muted', 'Choose one tawa for each dosa: then an order needs one tap to move it there. With none chosen, the board shows a button for every tawa.'), rows.length ? rows : h('p', 'muted', 'No dosas yet. They show here when the first orders come in.')),
     E('div', 'row', btn('Add tawa', 'primary', async () => dlg(null))),
-    E('div', 'card tablewrap', E('table', 't', E('thead', null, E('tr', null, ['Tawa', 'Normal', 'Extra by hand', 'Status', ''].map(x => h('th', null, x)))),
-      E('tbody', null, tawas.map(t => E('tr', null, E('td', null, E('strong', null, t.name)), E('td', null, t.capacity), E('td', null, t.max_capacity > t.capacity ? `+${t.max_capacity - t.capacity} (up to ${t.max_capacity})` : 'none'), E('td', null, h('span', 'chip ' + (t.active ? 'ok' : 'dim'), t.active ? 'Active' : 'Off')), E('td', null, btn('Edit', 'sm', async () => dlg(t)))))))));
+    E('div', 'card tablewrap', E('table', 't', E('thead', null, E('tr', null, ['Tawa', 'Dosas at a time', 'Status', ''].map(x => h('th', null, x)))),
+      E('tbody', null, tawas.map(t => E('tr', null, E('td', null, E('strong', null, t.name)), E('td', null, t.capacity), E('td', null, h('span', 'chip ' + (t.active ? 'ok' : 'dim'), t.active ? 'Active' : 'Off')), E('td', null, btn('Edit', 'sm', async () => dlg(t)))))))));
 }
 
 /* ---------- Printer Configuration ---------- */
@@ -288,7 +291,7 @@ async function historyPage(page) {
   page.append(h('h1', null, 'Print History'), h('p', 'lead', 'Every production slip that was printed or previewed, and every change made in settings.'));
   const showSnap = async id => { const j = await SB.api('GET', `/api/print-jobs/${id}`); SB.modal({ title: `Slip ${j.id}`, build: b => { const p = h('pre', 'snap'); p.textContent = j.print_snapshot.text; b.append(p); }, actions: [{ label: 'Close', close: true }] }); };
   page.append(E('div', 'card tablewrap', h('strong', null, 'Production slips'),
-    jobs.length ? E('table', 't', E('thead', null, E('tr', null, ['Time', 'Batch', 'Printer', 'Template', 'Result', 'By', ''].map(x => h('th', null, x)))),
+    jobs.length ? E('table', 't', E('thead', null, E('tr', null, ['Time', 'Slip', 'Printer', 'Template', 'Result', 'By', ''].map(x => h('th', null, x)))),
       E('tbody', null, jobs.map(j => { const [t, k, why] = JOB[j.status] || [j.status, 'dim', '']; return E('tr', null,
         E('td', null, SB.time(j.created_at)), E('td', null, `${j.batch_number} · ${j.tawa_name}`), E('td', null, j.route_name || '-'), E('td', null, `${j.template_name || '-'} v${j.template_version}`),
         E('td', null, h('span', 'chip ' + k, t), j.reprint_of ? E('div', 'muted small', `Reprint of #${j.reprint_of}: ${j.reprint_reason || 'retry'}`) : '', E('div', 'muted small', j.error_message || why), j.attempts > 1 ? E('div', 'muted small', j.attempts + ' attempts') : ''),
@@ -297,16 +300,6 @@ async function historyPage(page) {
     E('tbody', null, audit.map(a => E('tr', null, E('td', null, SB.time(a.at)), E('td', null, a.actor || ''), E('td', null, a.action.replace(/_/g, ' ')), E('td', 'muted small', a.details ? Object.entries(a.details).filter(([, v]) => v != null && v !== '').map(([k, v]) => `${k}: ${v}`).join(' · ') : '')))))));
 }
 
-
-/* ---------- Kitchen Screen: columns ---------- */
-async function kitchenPage(page) {
-  const st = await SB.api('GET', '/api/settings');
-  const sel = h('select', 'in'); for (const n of [0, 1, 2, 3, 4, 5, 6]) { const o = h('option', null, n ? `${n} column${n > 1 ? 's' : ''}` : 'Auto (as many as fit the screen)'); o.value = n; sel.append(o); }
-  sel.value = String(st.kds_columns || 0);
-  sel.addEventListener('change', async () => { try { await SB.api('PUT', '/api/settings', { kds_columns: +sel.value }); SB.toast('Saved. Kitchen screens update by themselves.'); SB.refreshState && SB.refreshState(); } catch (e) { SB.toast(e.message); } });
-  page.append(h('h1', null, 'Kitchen Screen'), h('p', 'lead', 'How the order tickets are laid out on every kitchen screen.'),
-    E('div', 'card form', lab('Columns', sel), E('p', 'muted', 'Orders sit side by side, oldest first: left to right, then the next row. When one leaves, the others move up and stay in order. Auto fits as many columns as the screen is wide; a narrow phone always shows what fits.')));
-}
 
 /* ---------- Access & PINs ---------- */
 async function accessPage(page) {

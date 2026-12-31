@@ -74,6 +74,11 @@ const MIGRATIONS = [
   { id: 9, name: 'orders_printed_at', sql: `ALTER TABLE orders ADD COLUMN printed_at INTEGER;` },
   { id: 8, name: 'orders_raw', sql: `ALTER TABLE orders ADD COLUMN raw BLOB;` },
   { id: 7, name: 'orders_held', sql: `ALTER TABLE orders ADD COLUMN held INTEGER NOT NULL DEFAULT 0;` },
+  // the board's columns: a dosa is new (no tawa), on a tawa, or ready. What was cooking in the old batches moves to its tawa; those batches are closed.
+  { id: 12, name: 'item_tawa', sql: `ALTER TABLE order_items ADD COLUMN tawa_id INTEGER REFERENCES tawas(id); ALTER TABLE order_items ADD COLUMN tawa_at INTEGER;
+    UPDATE order_items SET (tawa_id, tawa_at) = (SELECT b.tawa_id, b.started_at FROM batch_allocations a JOIN batches b ON b.id = a.batch_id
+      WHERE a.order_item_id = order_items.id AND b.status = 'STARTED' ORDER BY b.id DESC LIMIT 1) WHERE order_id IN (SELECT id FROM orders WHERE status = 'open');
+    UPDATE batches SET status = 'COMPLETED', completed_at = COALESCE(started_at, confirmed_at, created_at) WHERE status IN ('CONFIRMED', 'STARTED');` },
   // batches are no longer tied to a tawa while they collect orders: the tawa is chosen when preparing starts
   { id: 6, name: 'batches_unbound', fkOff: true, sql: `
     CREATE TABLE batches_new(id INTEGER PRIMARY KEY, day TEXT NOT NULL, seq INTEGER NOT NULL, number TEXT NOT NULL,

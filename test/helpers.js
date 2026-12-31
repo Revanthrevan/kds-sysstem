@@ -57,4 +57,12 @@ function seedOrder(db, items = [['Masala Dosa', '', 3], ['Plain Dosa', 'No oil',
   return require('../src/orders').ingest(db, parseKot(kotText(kot, items)));
 }
 
-module.exports = { freshDb, startApi, fakePrinter, kotText, seedOrder };
+// an order put on tawa 1 and its slip record (status: what a record made by an older version could have)
+function slipRecord(db, status) {
+  const orders = require('../src/orders'), batches = require('../src/batches'), o = seedOrder(db);
+  orders.moveItems(db, o.id, o.items.map((_, i) => i), 1); const b = batches.slipBatch(db, 'm', 1);
+  if (status) dbm.run(db, 'UPDATE batches SET status = ? WHERE id = ?', status, b.id);
+  return batches.getBatch(db, b.id);
+}
+
+module.exports = { slipRecord, freshDb, startApi, fakePrinter, kotText, seedOrder };

@@ -32,7 +32,6 @@ function start() {
   const db = boot();
   const pins = auth.seedUsers(db);
   const app = createApp(db, { kotPort: KOT_PORT, httpPort: HTTP_PORT });
-  try { require('./src/batches').autoAssign(db); } catch (e) { console.error('auto-assign:', e.message); }
   const captures = path.join(DATA_DIR, 'captures'); fs.mkdirSync(captures, { recursive: true });
 
   setInterval(() => app.send('ping', 1), 10000);

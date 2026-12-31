@@ -1,7 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { startApi, seedOrder } = require('./helpers');
-const batches = require('../src/batches');
 
 // every on/off setting: switch it on, read it back, switch it off, read it back; and check it really changes behaviour
 test('settings: every enable/disable switch saves, reads back and takes effect', async () => {
@@ -25,23 +24,8 @@ test('settings: every enable/disable switch saves, reads back and takes effect',
     assert.equal((await call('PUT', '/api/tawas/1', { name: 'Tawa 1', capacity: 12, active: true })).status, 200);
     assert.equal((await call('GET', '/api/tawas')).body.find(t => t.id === 1).active, true);
 
-    // --- automatic assignment ---
-    await call('PUT', '/api/settings', { auto_assign: false }, admin);
-    assert.equal((await call('GET', '/api/settings', null, admin)).body.auto_assign, false);
-    seedOrder(api.db, [['Masala Dosa', '', 3]], 1); batches.autoAssign(api.db);
-    assert.equal(batches.listBatches(api.db).length, 0, 'off: nothing is assigned by itself');
-    assert.equal((await call('POST', '/api/batches/auto-assign', {})).status, 200);
-    assert.equal(batches.listBatches(api.db).length, 1, 'the Assign waiting button still works');
-    await call('PUT', '/api/settings', { auto_assign: true }, admin);
-    assert.equal((await call('GET', '/api/settings', null, admin)).body.auto_assign, true);
-
     // --- slip details ---
     for (const v of [true, false]) { await call('PUT', '/api/settings', { slip_allow_details: v }, admin); assert.equal((await call('GET', '/api/state')).body.slip_details, v); }
-
-    // --- kitchen screen columns ---
-    for (const n of [0, 1, 2, 3, 4, 5, 6]) { assert.equal((await call('PUT', '/api/settings', { kds_columns: n }, admin)).status, 200); assert.equal((await call('GET', '/api/state')).body.kds_columns, n); }
-    assert.equal((await call('PUT', '/api/settings', { kds_columns: 7 }, admin)).status, 400);
-    assert.equal((await call('PUT', '/api/settings', { kds_columns: 2 })).status, 401, 'only the admin');
 
     // --- customer display switches ---
     for (const v of [false, true, false]) { await call('PUT', '/api/display', { show_wait: v }, admin); assert.equal((await call('GET', '/api/display')).body.show_wait, v); }

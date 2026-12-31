@@ -1,6 +1,6 @@
 # Smash Board
 
-Petpooja KOTs on screen + dosa production batches + configurable production slips.
+Petpooja KOTs on screen + a column for each tawa + configurable production slips.
 
 ## Install on Windows (recommended)
 Run `SmashBoard-Setup.exe` on the PC where Petpooja runs (64-bit Windows 10 or 11). It needs no Node.js. It asks for the printer name and an Admin PIN, then adds the KOT printer, lets the shop's other screens connect, and starts Smash Board now and with Windows.
@@ -58,19 +58,19 @@ Shows this PC's address, the TV link and the kitchen-board link (each with a QR 
 `npm test`
 
 ## Ready, Dispatch, Announce, Past orders
-- When every switch of an order is on (or Mark all ready is pressed) the order is READY: it turns green on the TV and the voice calls it. It stays on the board.
+- When every dosa of an order is ready the order is READY: it turns green on the TV and stays in the Dispatch column.
 - Dispatch hands it over: it leaves the board and the TV (5 second undo). If nobody presses Dispatch it is dispatched by itself after 3 minutes (Settings > Customer Display, 0 = never).
-- "Announce on TV" calls the number again. "Past orders" lists the last 3 hours of dispatched orders; Recall brings one back.
+- The bell (🔔) calls the number again. "Past orders" lists the last 3 hours of dispatched orders; Recall brings one back.
 
-## Cook panel
-- **Cook next** is the oldest waiting dosas from all POS together, added up per dosa, with the customers' instructions and KOT numbers. A group is 12 dosas; one big order may stretch it to 15 (Settings > Tawa Configuration). "After this" is what waits behind it.
-- **Tap the tawa you put them on.** That starts the group; no PIN. A cooking tawa cannot be tapped. If a tawa is not allowed to cook some of the dosas, those stay next.
-- **Ready** on a tawa marks its dosas ready and frees it. An order is ready, on the board and the TV, when all its dosas are: one split over two groups waits for the second.
-- **Undo** shows for 5 seconds after both taps.
-- A dosa the menu does not know is on its order card but is not counted in the panel; tap it there to add it (admin, or employees the admin allows).
-- A dosa marked ready on the order card leaves the queue.
-- ••• on an order card: **Customer will wait** takes it out of the queue until **Cook now**; **Cancel order** removes it from the board and the TV (Past orders > Recall brings it back).
-- With automatic grouping off in Settings, new orders wait until the cook presses "Add … waiting".
+## The board: New orders > Tawa > Dispatch
+One column for new orders, one for each tawa that is on (Settings > Tawa Configuration), one for Dispatch.
+- **New orders**: every KOT from all POS, oldest first. **Tawa 1 →** puts those dosas on that tawa, at any time, also while it is already cooking (dosas made extra). A KOT with dosas for two tawas gets a button for each. A line moves whole: 20 Masala are not split.
+- **Which tawa makes which dosa** is set by tapping in Settings > Tawa Configuration. A dosa with one tawa needs one tap; a dosa with none chosen, or not in the menu yet, shows a button for every tawa.
+- **Tawa columns**: each dosa type of each KOT has its own **READY**. **↩** sends it back to New orders. Under the column: how many of each dosa are on the tawa, and how many more wait in New orders.
+- **Dispatch**: an order shows here from its first ready dosa. While others are missing it says what it waits for and where; **DISPATCH** comes when all are ready. **↩** sends a dosa back to its tawa. 🔔 announces the number on the TV.
+- Items no tawa makes (coffee: switch "Cooked on the tawa" off in the menu) turn ready with the last dosa.
+- ••• on a card: **Customer will wait** takes the order off the tawas until **Cook now**; **Cancel order** removes it from the board and the TV (Past orders > Recall brings it back).
+- On a phone, swipe sideways between the columns.
 
 ## Who can do what
 - The kitchen board opens straight away: no employee PIN. Settings open by tapping the top-right corner 7 or more times in a row, then the Admin PIN (extra taps never close the PIN box).
@@ -79,10 +79,10 @@ Shows this PC's address, the TV link and the kitchen-board link (each with a QR 
 - TV voice: pressing Ready does not speak. Only the Announce button speaks, unless Settings > Customer Display > Voice > "Also announce by itself when marked Ready" is on. Speed is set there too. Numbers announced together are said in one sentence, one by one.
 - Admin: tap the top-right corner 7 times, enter the admin PIN. Settings open. Press Done (or leave Settings, or wait 5 minutes without touching) and the screen is an employee screen again. Admin access is never kept after a reload.
 - Settings > Access & PINs: choose what the employee login may also do (menu, tawas on/off, TV messages) and change the Employee and Admin PINs.
-- Many dispatches at once show one grouped message ("4 orders dispatched · Undo last") instead of a pile of pop-ups.
+- Many dispatches at once show at most 3 messages, each with its own Undo.
 
 ## Printing the production slip
-Tools > Print a production slip prints the SUMMARY: how many of each dosa a group needs. It never reprints the original Petpooja KOT. Settings > Printer Configuration has a switch, "Allow printing order details". Off (default): only the summary can be printed. On: the Print window adds "What to print" with Summary, Order details (token by token, with notes) and Summary + order details. Only the admin can change the switch.
+Tools > Print a production slip prints the SUMMARY: how many of each dosa are on a tawa now. It never reprints the original Petpooja KOT. Settings > Printer Configuration has a switch, "Allow printing order details". Off (default): only the summary can be printed. On: the Print window adds "What to print" with Summary, Order details (token by token, with notes) and Summary + order details. Only the admin can change the switch.
 
 ## New orders on the TV
 A number appears on the TV as soon as the KOT arrives from Petpooja. It does not wait for a tawa.
@@ -92,7 +92,6 @@ A number appears on the TV as soon as the KOT arrives from Petpooja. It does not
 - When more numbers than fit the screen are open, the list scrolls slowly down, stretches past the last row (like an iPhone list pulled past its end), springs back into alignment, rests, glides up, stretches slightly past the top and settles. Reduce Motion turns the stretch off.
 
 ## Kitchen screen and settings (latest)
-- Settings > Kitchen Screen: columns Auto or 1 to 6. Orders sit side by side, oldest first: left to right, then the next row. A column is never narrower than 250 px.
 - No login anywhere on the kitchen screens. Without the admin's permission a button says "Contact Admin". If the page says the program is older than the page, close the black window and start start.bat again (the old program is still running).
 - TV: no bell before announcements. Pressing Announce for several numbers (each press within about 2 seconds of the last) gives one sentence. TV styles no longer use CSS the older TV browsers lack (inset, replaceChildren, backdrop blur).
 

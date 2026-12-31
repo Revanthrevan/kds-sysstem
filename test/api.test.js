@@ -14,7 +14,6 @@ test('permissions: the kitchen screens need no login; settings, templates and pr
   assert.equal((await call('GET', '/api/menu')).status, 200);                       // screens can read the menu
   assert.equal((await call('GET', '/api/production')).status, 200);
   assert.equal((await call('GET', '/api/templates')).status, 200);                  // the kitchen can read templates to print
-  assert.equal((await call('POST', '/api/batches/suggest')).status, 200);           // and run the board without a PIN
   assert.equal((await call('POST', '/api/templates', {})).status, 401);
   assert.equal((await call('POST', '/api/templates', { name: 'x' }, master)).status, 401);
   assert.equal((await call('PUT', '/api/tawas/1', { name: 'T', capacity: 9 }, master)).status, 403);
@@ -44,22 +43,17 @@ test('two admins editing one template over HTTP: second save gets 409 with the n
   await api.close();
 });
 
-test('end to end over HTTP: KOT in, suggest, confirm, start, print slip, reprint, history; status untouched by printing', async () => {
+test('end to end over HTTP: KOT in, on a tawa, print slip, reprint, history; status untouched by printing', async () => {
   const fp = await fakePrinter();
   const api = await startApi();
-  require('../src/db').setSetting(api.db, 'auto_assign', false);   // this test walks the manual Suggest flow
   const { call, admin, master, db, app } = api;
   await call('POST', '/api/menu', { name: 'Masala Dosa', modifiers: ['Extra butter'] }, admin);
   await call('POST', '/api/menu', { name: 'Plain Dosa' }, admin);
   app.onKot(parseKot(kotText(7, [['Masala Dosa', 'Extra butter', 3], ['Plain Dosa', '', 2]])));
-  const prod = (await call('GET', '/api/production')).body;
-  assert.equal(prod.pending.reduce((s, p) => s + p.remaining, 0), 5);
-  const drafts = (await call('POST', '/api/batches/suggest', null, master)).body;
-  const b = (await call('POST', '/api/batches', drafts[0], master)).body;
+  const o = orders.openOrders(db)[0];
+  assert.equal((await call('POST', `/api/orders/${o.id}/move`, { items: [0, 1], tawa_id: 1 }, master)).status, 200);
+  const b = (await call('POST', '/api/tawas/1/slip', {}, master)).body; assert.equal(b.total, 5);
   const route = (await call('POST', '/api/printer-routes', { name: 'Dosa station', purpose: 'dosa_production', printer_identifier: fp.address, paper_width: '80mm' }, admin)).body;
-  // not confirmed yet
-  assert.equal((await call('POST', `/api/batches/${b.id}/print`, { routeId: route.id, idempotencyKey: 'a' }, master)).status, 400);
-  await call('POST', `/api/batches/${b.id}/confirm`, null, master);
   const p1 = await call('POST', `/api/batches/${b.id}/print`, { routeId: route.id, idempotencyKey: 'b1' }, master);
   assert.equal(p1.status, 200); assert.equal(p1.body.status, 'SENT');
   assert.equal((await call('POST', `/api/batches/${b.id}/print`, { routeId: route.id, idempotencyKey: 'b2' }, master)).status, 409);
@@ -69,12 +63,11 @@ test('end to end over HTTP: KOT in, suggest, confirm, start, print slip, reprint
   assert.equal(hist.length, 2);
   assert.equal(hist[0].reprint_reason, 'lost slip');
   assert.equal((await call('GET', `/api/batches/${b.id}/slip-preview`, null, master)).body.sample, false);
-  assert.equal(batchStatus(db, b.id), 'CONFIRMED', 'printing did not start the batch');
+  assert.equal(orders.shape(db, o.id).items[0].tawa, 1, 'printing moved nothing');
   assert.equal(dbm.get(db, 'SELECT COUNT(*) n FROM order_items WHERE ready = 1').n, 0);
   assert.equal(dbm.get(db, `SELECT COUNT(*) n FROM orders WHERE status != 'open'`).n, 0);
   await fp.close(); await api.close();
 });
-const batchStatus = (db, id) => dbm.get(db, 'SELECT status FROM batches WHERE id = ?', id).status;
 
 test('preview endpoint never connects to a printer', async () => {
   let sent = 0;
@@ -93,15 +86,13 @@ test('restart: everything is still there (templates, routes, menu, orders, batch
   const file = path.join(dir, 'smash.db');
   const fp = await fakePrinter();
   let api = await startApi({ db: freshDb(file) });
-  require('../src/db').setSetting(api.db, 'auto_assign', false);
   await api.call('POST', '/api/menu', { name: 'Masala Dosa' }, api.admin);
   const t = (await api.call('GET', '/api/templates', null, api.admin)).body[0];
   await api.call('PUT', `/api/templates/${t.id}`, { ...t, name: 'Survives restart', copies: 2 }, api.admin);
   const route = (await api.call('POST', '/api/printer-routes', { name: 'Dosa station', printer_identifier: fp.address }, api.admin)).body;
   api.app.onKot(parseKot(kotText(1, [['Masala Dosa', '', 2]])));
-  const d = (await api.call('POST', '/api/batches/suggest', null, api.master)).body;
-  const b = (await api.call('POST', '/api/batches', d[0], api.master)).body;
-  await api.call('POST', `/api/batches/${b.id}/confirm`, null, api.master);
+  orders.moveItems(api.db, orders.openOrders(api.db)[0].id, [0], 1);
+  const b = (await api.call('POST', '/api/tawas/1/slip', {}, api.master)).body;
   const job = (await api.call('POST', `/api/batches/${b.id}/print`, { routeId: route.id, templateId: t.id, idempotencyKey: 'r1' }, api.master)).body;
   assert.equal(job.status, 'SENT');
   await api.close();
@@ -111,7 +102,7 @@ test('restart: everything is still there (templates, routes, menu, orders, batch
   assert.equal((await api.call('GET', '/api/templates', null, api.admin)).body[0].name, 'Survives restart');
   assert.equal((await api.call('GET', '/api/printer-routes', null, api.admin)).body.find(r => r.name === 'Dosa station').printer_identifier, fp.address);
   assert.equal((await api.call('GET', '/api/menu')).body[0].name, 'Masala Dosa');
-  assert.equal(orders.openOrders(db2).length, 1);
+  assert.equal(orders.openOrders(db2).length, 1); assert.equal(orders.openOrders(db2)[0].items[0].tawa, 1, 'still on its tawa');
   assert.equal((await api.call('GET', '/api/production')).body.batches[0].number, 'B-001');
   assert.equal((await api.call('GET', '/api/print-jobs', null, api.master)).body[0].status, 'SENT');
   const retry = await api.call('POST', `/api/batches/${b.id}/print`, { routeId: route.id, idempotencyKey: 'r1' }, api.master);   // same key after restart: no second slip
