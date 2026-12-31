@@ -4,7 +4,8 @@
 set -euo pipefail
 kind=$1 image=$2 device=$3; root=$(cd "$(dirname "$0")/.." && pwd); sdk=${ANDROID_HOME:?}
 export PATH="$sdk/cmdline-tools/latest/bin:$sdk/platform-tools:$sdk/emulator:$PATH"
-work=$(mktemp -d); app=app.smashboard; server=
+work=$(mktemp -d); export ANDROID_AVD_HOME="$work/avd"; mkdir -p "$ANDROID_AVD_HOME"      # avdmanager and emulator look in different places by default
+app=app.smashboard; server=
 
 yes | sdkmanager --licenses > /dev/null 2>&1 || true
 sdkmanager --install "$image" emulator platform-tools > /dev/null
@@ -24,7 +25,10 @@ connected() { curl -sf http://127.0.0.1:3100/test | grep -q "\"$1\":[1-9]"; }
 open_app() { adb shell am start -W -n $app/.MainActivity > /dev/null; }
 on_top() { adb shell dumpsys activity activities | grep -E "ResumedActivity" | grep -q $app; }
 
-timeout 300 adb wait-for-device
+for _ in $(seq 120); do
+  kill -0 $emulator 2>/dev/null || { echo 'FAIL  the emulator stopped'; tail -30 "$work/emulator.log"; exit 1; }
+  timeout 5 adb wait-for-device && break
+done
 for _ in $(seq 200); do [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; sleep 1.5; done
 adb root > /dev/null; sleep 3; adb wait-for-device
 adb shell settings put global window_animation_scale 0; adb shell settings put secure immersive_mode_confirmations confirmed
