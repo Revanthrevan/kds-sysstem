@@ -21,7 +21,7 @@ const { createSpeaker } = require('./speaker');
 const petpooja = require('./petpooja');
 const kotslip = require('./kotslip');
 
-const BUILD = 10;   // the pages compare this with their own number: a page newer than the running program tells the person to restart it
+const BUILD = 11;   // the pages compare this with their own number: a page newer than the running program tells the person to restart it
 
 function createApp(db, opts = {}) {
   const publicDir = opts.publicDir || path.join(__dirname, '..', 'public');
@@ -51,17 +51,18 @@ function createApp(db, opts = {}) {
     }
     const bs = batches.listBatches(db).map(b => {   // last slip sent for each batch, so the board can show it (no slip content here)
       const j = all(db, `SELECT id, status, created_at FROM print_jobs WHERE production_batch_id = ? AND status != 'PREVIEWED' ORDER BY id DESC`, b.id);
-      return { ...b, last_print: j[0] ? { id: j[0].id, status: j[0].status, at: j[0].created_at, count: j.length } : null };
+      return { ...b, cannot: b.status === 'PLANNED' ? batches.cannotCook(db, b.id) : [], last_print: j[0] ? { id: j[0].id, status: j[0].status, at: j[0].created_at, count: j.length } : null };
     });
     return { tawas: tawas.list(db), batches: bs, pending: [...byVariety.values()], unmapped: [...unmapped.values()], auto_assign: getSetting(db, 'auto_assign', true) !== false, limits: batches.limits(db), hints: batches.hints(db), previous: batches.previousOrders(db) };
   }
 
   // a failure here must never lose an order or a saved change
   const assignWaiting = () => { try { batches.autoAssign(db); } catch (e) { console.error('auto-assign:', e.message); } };
+  const regroup = () => { try { batches.regroup(db); } catch (e) { console.error('regroup:', e.message); } };
   // hand an order over: it leaves the board, the TV and every batch that has not started
   function dispatch(oid) {
     if (!orders.markDone(db, oid)) return false;
-    try { batches.releaseOrder(db, oid); } catch (e) { console.error('dispatch:', e.message); }
+    try { batches.releaseOrder(db, oid); batches.regroup(db); } catch (e) { console.error('dispatch:', e.message); }
     send('done', { id: oid }); return true;
   }
 
@@ -104,9 +105,28 @@ function createApp(db, opts = {}) {
   route('POST', '/api/batches/auto-assign', 'master', c => { const r = batches.autoAssign(db, c.user.name, { force: true }); refresh('production'); return { assigned: r.reduce((n, m) => n + m.qty, 0) }; });
   route('POST', '/api/orders/:id/assign', 'master', c => { const r = batches.assignOrder(db, c.user.name, id(c), c.body.batch_id); refresh('production'); return r; });
   route('POST', '/api/batches/:id/begin', 'master', c => {
-    const r = batches.begin(db, c.user.name, id(c), c.body.tawa_id, { finishPrevious: c.body.finish_previous === true });
+    const r = batches.begin(db, c.user.name, id(c), c.body.tawa_id, { finishPrevious: c.body.finish_previous === true, leaveOthers: c.body.leave_others === true });
     for (const o of r.readied) for (const i of o.changed) send('item', { id: o.id, i, ready: true }); for (const o of r.readied) readyVoice(o.id, false);     // the board and the TV see the earlier orders turn ready
-    batches.autoAssign(db); refresh('production'); return r; });
+    regroup(); refresh('production'); return r; });
+  route('POST', '/api/batches/:id/undo-begin', 'master', c => { const r = batches.unbegin(db, c.user.name, id(c)); regroup(); refresh('production'); return r; });
+  // Ready for a whole tawa. What it changed is kept for a while, so Undo takes back exactly that.
+  const finished = new Map();
+  route('POST', '/api/batches/:id/finish', 'master', c => {
+    const r = batches.finish(db, c.user.name, id(c)), full = r.changed.filter(o => isReady(o.id));
+    finished.set(id(c), r.changed); if (finished.size > 50) finished.delete(finished.keys().next().value);
+    for (const o of r.changed) for (const i of o.items) send('item', { id: o.id, i, ready: true });
+    for (const o of full) readyVoice(o.id, false);
+    regroup(); refresh('production'); return { batch: r.batch, ready: full.map(o => labelOf(o.id)) }; });
+  route('POST', '/api/batches/:id/undo-finish', 'master', c => {
+    if (!finished.has(id(c))) throw bad('This can no longer be undone');
+    const r = batches.unfinish(db, c.user.name, id(c), finished.get(id(c))); finished.delete(id(c));
+    for (const o of r.changed) for (const i of o.items) send('item', { id: o.id, i, ready: false });
+    regroup(); refresh('production'); return r.batch; });
+  // the customer who asked to wait wants it now: back into the queue, at the place its age gives it
+  route('POST', '/api/orders/:id/resume', 'master', c => {
+    if (!orders.hold(db, id(c), false)) throw bad('That order is not open any more');
+    batches.autoAssign(db, c.user.name, { force: true }); regroup();
+    audit(db, c.user.name, 'order_resume', 'order', id(c), null); send('held', { id: id(c), held: false }); refresh('production'); return { ok: true }; });
   // the customer asked to wait, or cancelled: the order leaves its batch
   // the one KOT-printing setting: automatic printing ON / OFF (prints on this PC's default Windows printer)
   // ---- where orders come from: the KOT the POS prints to this PC ('kot'), or the Petpooja Global API webhook ('webhook'). Only the chosen one creates orders; the other is received and ignored, so nothing is ever doubled. ----
@@ -137,8 +157,8 @@ function createApp(db, opts = {}) {
     setSetting(db, 'kot_print', { ...cur, enabled, cols });
     audit(db, c.user.name, 'settings_update', 'settings', 'kot_print', { enabled, cols }); return { enabled, cols, last: lastKotPrint };
   });
-  route('POST', '/api/orders/:id/later', 'master', c => { const r = batches.pullOrder(db, c.user.name, id(c), 'later'); refresh('production'); return r; });
-  route('POST', '/api/orders/:id/cancel', 'master', c => { const r = batches.pullOrder(db, c.user.name, id(c), 'cancel'); send('done', { id: r.order_id }); refresh('production'); return r; });
+  route('POST', '/api/orders/:id/later', 'master', c => { const r = batches.pullOrder(db, c.user.name, id(c), 'later'); regroup(); send('held', { id: r.order_id, held: true }); refresh('production'); return r; });
+  route('POST', '/api/orders/:id/cancel', 'master', c => { const r = batches.pullOrder(db, c.user.name, id(c), 'cancel'); regroup(); send('done', { id: r.order_id }); refresh('production'); return r; });
   route('POST', '/api/batches/:id/move', 'master', c => { const r = batches.moveOrder(db, c.user.name, id(c), c.body.order_id, c.body.to_batch_id || null); refresh('production'); return r; });
   route('POST', '/api/batches/:id/fill', 'master', c => { const r = batches.fillFrom(db, c.user.name, id(c), c.body.order_id); refresh('production'); return r; });
   route('POST', '/api/batches', 'master', c => { const r = batches.createBatch(db, c.user.name, c.body); refresh('production'); return r; });
@@ -212,13 +232,13 @@ function createApp(db, opts = {}) {
     const oid = Number(c.query.get('id')), i = Number(c.query.get('i')), ready = c.query.get('ready') === '1';
     const was = isReady(oid);
     if (!orders.setItemReady(db, oid, i, ready)) throw new HttpError(404, 'Not found');
-    send('item', { id: oid, i, ready }); readyVoice(oid, was); return null;
+    send('item', { id: oid, i, ready }); readyVoice(oid, was); regroup(); refresh('production'); return null;
   });
   // a ready order: all its switches on at once (it stays on the board until dispatched)
   route('POST', '/ready', null, c => {
     const oid = Number(c.query.get('id')), was = isReady(oid), changed = orders.markAllReady(db, oid);
     if (!changed) throw new HttpError(404, 'Not found');
-    for (const i of changed) send('item', { id: oid, i, ready: true }); readyVoice(oid, was); return null;
+    for (const i of changed) send('item', { id: oid, i, ready: true }); readyVoice(oid, was); regroup(); refresh('production'); return null;
   });
   // call a ready number on the TV again (or for the first time)
   route('POST', '/announce', null, c => {
@@ -236,7 +256,7 @@ function createApp(db, opts = {}) {
     try { batches.autoAssign(db); } catch (e) { console.error('auto-assign:', e.message); }   // a recalled cancelled order needs a batch again
     send('order', o); refresh('production'); audit(db, 'kitchen screen', 'order_recall', 'order', o.id, null); return o;
   });
-  route('GET', '/ping', null, () => ({ kds: true }));
+  route('GET', '/ping', null, () => ({ kds: true, prints }));   // prints: how many arrived since the start (a second POS uses it to check its connection)
 
   async function handle(req, res) {
     const cors = { 'Access-Control-Allow-Origin': '*' };
@@ -347,8 +367,8 @@ function createApp(db, opts = {}) {
   }
 
   // what happened to the last print that reached this program (Settings > Screens & Connection, and the black window)
-  let lastPrint = null;
-  const seenPrint = (raw, result, note) => { lastPrint = { at: Date.now(), bytes: raw ? raw.length : 0, result, note }; return null; };
+  let lastPrint = null, prints = 0;
+  const seenPrint = (raw, result, note) => { prints++; lastPrint = { at: Date.now(), bytes: raw ? raw.length : 0, result, note }; return null; };
 
   // the same print job arriving twice within a few seconds (a double send from the POS) is one order, not two
   const recentKots = new Map();

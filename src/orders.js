@@ -88,7 +88,7 @@ function dueForDispatch(db, now, minutes) {
   return all(db, `SELECT id FROM orders WHERE status = 'open' AND ready_at IS NOT NULL AND ready_at <= ?`, now - minutes * 60000).map(r => r.id);
 }
 
-// dosa quantities still waiting for a batch, per order item
+// dosa quantities still waiting for a batch, per order item (a dosa already marked ready needs no cooking)
 function pendingItems(db) {
   return all(db, `
     SELECT oi.id AS order_item_id, oi.order_id, oi.raw_name, oi.note, oi.menu_item_id, oi.qty,
@@ -97,7 +97,7 @@ function pendingItems(db) {
            o.token, o.kot_no, o.customer, o.received_at, o.held, m.display_name AS variety, m.production, m.tawa_ids, m.settings
     FROM order_items oi JOIN orders o ON o.id = oi.order_id
     LEFT JOIN menu_items m ON m.id = oi.menu_item_id
-    WHERE o.status = 'open'
+    WHERE o.status = 'open' AND oi.ready = 0
     ORDER BY o.received_at, oi.id`)
     .filter(r => r.remaining > 0)
     .map(r => ({ ...r, tawa_ids: r.tawa_ids ? JSON.parse(r.tawa_ids) : [], settings: r.settings ? JSON.parse(r.settings) : {} }));

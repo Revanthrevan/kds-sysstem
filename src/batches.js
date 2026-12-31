@@ -1,7 +1,7 @@
 // Production batches: which dosas go on which tawa together. Printing never changes any of this.
 const { all, get, run, tx, bad, getSetting, setSetting } = require('./db');
 const { audit } = require('./audit');
-const { pendingItems, markAllReady, cancel: cancelOrder, hold: holdOrder } = require('./orders');
+const { pendingItems, setItemReady, markAllReady, cancel: cancelOrder, hold: holdOrder } = require('./orders');
 const tawasSvc = require('./tawas');
 
 const dayKey = (t = Date.now()) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -199,28 +199,42 @@ function fits(db, batch, items, max) {
 function autoAssign(db, actor = 'system', { force = false } = {}) {   // force: the cook pressed Assign waiting, so it works even when automatic assigning is switched off
   if (!force && !autoOn(db)) return [];
   return tx(db, () => {
-    const { normal, max } = limits(db), moved = [], byOrder = new Map();
-    for (const p of pendingItems(db).filter(producible).filter(p => !p.held)) { if (!byOrder.has(p.order_id)) byOrder.set(p.order_id, []); byOrder.get(p.order_id).push(p); }
-    for (const items of byOrder.values()) {
-      const record = (b, p, q) => { putInBatch(db, b, p, q); moved.push({ order_item_id: p.order_item_id, batch_id: b.id, qty: q }); };
-      const whole = items.reduce((s, p) => s + p.remaining, 0);
-      let target = whole <= normal ? collecting(db).find(b => fits(db, b, items, normal)) : null;
-      if (!target && whole <= max) { const nb = openBatch(db, actor); if (fits(db, nb, items, max)) target = nb; }
-      if (target) { for (const p of items) record(target, p, p.remaining); continue; }
-      for (const p of items) {                                        // too big for any single batch: fill batch after batch
-        let left = p.remaining;
-        while (left > 0) {
-          let b = collecting(db).find(x => Math.min(max - batchTotal(db, x.id), maxPer(p) - varietyIn(db, x.id, p.menu_item_id)) > 0);
-          if (!b) b = openBatch(db, actor);
-          const room = Math.min(max - batchTotal(db, b.id), maxPer(p) - varietyIn(db, b.id, p.menu_item_id));
-          if (room <= 0) throw bad(`${p.variety}: the per-batch limit leaves no room`);
-          const q = Math.min(left, room); record(b, p, q); left -= q;
-        }
+    const moved = fillGroups(db, actor);
+    if (moved.length) audit(db, actor, 'batch_autoassign', 'batch', null, { portions: moved.reduce((s, m) => s + m.qty, 0) });
+    return moved;
+  });
+}
+function fillGroups(db, actor) {
+  const { normal, max } = limits(db), moved = [], byOrder = new Map();
+  for (const p of pendingItems(db).filter(producible).filter(p => !p.held)) { if (!byOrder.has(p.order_id)) byOrder.set(p.order_id, []); byOrder.get(p.order_id).push(p); }
+  for (const items of byOrder.values()) {
+    const record = (b, p, q) => { putInBatch(db, b, p, q); moved.push({ order_item_id: p.order_item_id, batch_id: b.id, qty: q }); };
+    const whole = items.reduce((s, p) => s + p.remaining, 0);
+    let target = collecting(db).find(b => (whole <= normal || !batchTotal(db, b.id)) && fits(db, b, items, whole <= normal ? normal : max));
+    if (!target && whole <= max) { const nb = openBatch(db, actor); if (fits(db, nb, items, max)) target = nb; }
+    if (target) { for (const p of items) record(target, p, p.remaining); continue; }
+    for (const p of items) {                                        // too big for any single batch: fill batch after batch
+      let left = p.remaining;
+      while (left > 0) {
+        let b = collecting(db).find(x => Math.min(max - batchTotal(db, x.id), maxPer(p) - varietyIn(db, x.id, p.menu_item_id)) > 0);
+        if (!b) b = openBatch(db, actor);
+        const room = Math.min(max - batchTotal(db, b.id), maxPer(p) - varietyIn(db, b.id, p.menu_item_id));
+        if (room <= 0) throw bad(`${p.variety}: the per-batch limit leaves no room`);
+        const q = Math.min(left, room); record(b, p, q); left -= q;
       }
     }
-    if (moved.length) audit(db, actor, 'batch_autoassign', 'batch', null, { portions: moved.reduce((s, m) => s + m.qty, 0) });
-    dropEmpty(db);
-    return moved;
+  }
+  dropEmpty(db);
+  return moved;
+}
+
+// Take the groups that have not started apart and fill them again, oldest order first. Used whenever an order leaves or comes back, so the first
+// group is always what should be cooked next. The batches keep their ids, so a tap on a screen that has not redrawn yet still works.
+function regroup(db, actor = 'system') {
+  if (!autoOn(db)) return dropEmpty(db);
+  return tx(db, () => {
+    run(db, `DELETE FROM batch_allocations WHERE batch_id IN (SELECT id FROM batches WHERE status = 'PLANNED' AND tawa_id IS NULL)`);
+    fillGroups(db, actor);
   });
 }
 
@@ -232,7 +246,8 @@ function dropEmpty(db) {
 // Start preparing: choose the tawa and the batch locks. The tawa must be free and allowed to cook every dosa in the batch.
 // finishPrevious: the cook said "yes, the earlier orders are ready". The batch still cooking on this tawa is completed and those orders are marked
 // ready (all their switches on, like the Ready button). The result lists the orders it changed so the screens can update.
-function begin(db, actor, id, tawaId, { finishPrevious = false } = {}) {
+// leaveOthers: dosas this tawa may not cook go back to the queue instead of refusing the whole batch (`left` = how many).
+function begin(db, actor, id, tawaId, { finishPrevious = false, leaveOthers = false } = {}) {
   return tx(db, () => {
     const b = get(db, 'SELECT * FROM batches WHERE id = ?', id);
     if (!b) throw bad('Batch not found');
@@ -250,14 +265,61 @@ function begin(db, actor, id, tawaId, { finishPrevious = false } = {}) {
       for (const r of prev) { const changed = markAllReady(db, r.order_id); if (changed) readied.push({ id: r.order_id, changed }); }
       audit(db, actor, 'previous_orders_ready', 'batch', id, { orders: readied.length });
     }
-    for (const a of all(db, 'SELECT variety_name, menu_item_id FROM batch_allocations WHERE batch_id = ?', id)) {
-      const m = a.menu_item_id ? get(db, 'SELECT tawa_ids FROM menu_items WHERE id = ?', a.menu_item_id) : null;
-      const ids = m && m.tawa_ids ? JSON.parse(m.tawa_ids) : [];
-      if (ids.length && !ids.includes(tawa.id)) throw bad(`${a.variety_name} cannot be cooked on ${tawa.name}`);
-    }
+    const rows = batchTawas(db, id), wrong = rows.filter(a => a.tawa_ids.length && !a.tawa_ids.includes(tawa.id));
+    if (wrong.length && (!leaveOthers || wrong.length === rows.length)) throw bad(`${wrong[0].variety_name} cannot be cooked on ${tawa.name}`);
+    for (const a of wrong) run(db, 'DELETE FROM batch_allocations WHERE id = ?', a.id);
     run(db, 'UPDATE batches SET tawa_id = ?, tawa_name = ? WHERE id = ?', tawa.id, tawa.name, id);
     doTransition(db, actor, id, 'confirm');
-    return { ...doTransition(db, actor, id, 'start'), readied };
+    return { ...doTransition(db, actor, id, 'start'), readied, left: wrong.reduce((s, a) => s + a.qty, 0) };
+  });
+}
+
+// which tawas each dosa of a batch may use (an empty list = any tawa)
+const batchTawas = (db, id) => all(db, `SELECT a.id, a.qty, a.variety_name, m.tawa_ids FROM batch_allocations a LEFT JOIN menu_items m ON m.id = a.menu_item_id WHERE a.batch_id = ?`, id)
+  .map(a => ({ ...a, tawa_ids: a.tawa_ids ? JSON.parse(a.tawa_ids) : [] }));
+// tawas that may not cook a single dosa of this batch
+function cannotCook(db, id) {
+  const rows = batchTawas(db, id);
+  return tawasSvc.list(db).map(t => t.id).filter(t => rows.length && rows.every(a => a.tawa_ids.length && !a.tawa_ids.includes(t)));
+}
+
+// The tawa was tapped by mistake: the batch is not started again.
+function unbegin(db, actor, id) {
+  return tx(db, () => {
+    const b = get(db, 'SELECT * FROM batches WHERE id = ?', id);
+    if (!b || b.status !== 'STARTED') throw bad('Those dosas are not cooking any more');
+    run(db, `UPDATE batches SET status = 'PLANNED', tawa_id = NULL, tawa_name = '', confirmed_at = NULL, started_at = NULL WHERE id = ?`, id);
+    audit(db, actor, 'batch_start_undone', 'batch', id, { number: b.number, tawa: b.tawa_name });
+    return getBatch(db, id);
+  });
+}
+
+// Ready: everything on the tawa is cooked. An item turns ready when all of its dosas are cooked, so an order split over two batches waits for the
+// second one. Items the tawa does not make (coffee) turn ready with the order's last dosa. A dosa the menu does not know never turns ready by itself.
+// `changed` is what unfinish needs to take it back.
+function finish(db, actor, id) {
+  return tx(db, () => {
+    const batch = doTransition(db, actor, id, 'complete'), here = new Set(batch.allocations.map(a => a.order_item_id)), changed = [];
+    for (const oid of new Set(batch.allocations.map(a => a.order_id))) {
+      const rows = all(db, `SELECT oi.id, oi.qty, oi.ready, m.production, (SELECT COALESCE(SUM(a.qty), 0) FROM batch_allocations a JOIN batches b ON b.id = a.batch_id
+        WHERE a.order_item_id = oi.id AND b.status = 'COMPLETED') AS cooked FROM order_items oi LEFT JOIN menu_items m ON m.id = oi.menu_item_id WHERE oi.order_id = ? ORDER BY oi.id`, oid)
+        .map((r, i) => ({ ...r, i, now: !r.ready && here.has(r.id) && r.cooked >= r.qty }));
+      const last = rows.every(r => r.ready || r.now || r.production === 0);
+      const items = rows.filter(r => r.now || (last && !r.ready)).map(r => r.i).filter(i => setItemReady(db, oid, i, true));
+      if (items.length) changed.push({ id: oid, items });
+    }
+    return { batch, changed };
+  });
+}
+function unfinish(db, actor, id, changed) {
+  return tx(db, () => {
+    const b = get(db, 'SELECT * FROM batches WHERE id = ?', id);
+    if (!b || b.status !== 'COMPLETED') throw bad('Those dosas are not marked ready any more');
+    if (get(db, `SELECT id FROM batches WHERE tawa_id = ? AND status = 'STARTED'`, b.tawa_id)) throw bad(`${b.tawa_name} is already cooking the next dosas`);
+    run(db, `UPDATE batches SET status = 'STARTED', completed_at = NULL WHERE id = ?`, id);
+    const undone = changed.map(o => ({ id: o.id, items: o.items.filter(i => setItemReady(db, o.id, i, false)) }));
+    audit(db, actor, 'batch_ready_undone', 'batch', id, { number: b.number });
+    return { batch: getBatch(db, id), changed: undone };
   });
 }
 
@@ -390,4 +452,4 @@ function releaseOrder(db, orderId) {
   });
 }
 
-module.exports = { releaseOrder, pullOrder, previousOrders, suggest, createBatch, updateBatch, transition, begin, autoAssign, assignOrder, moveOrder, fillFrom, hints, limits, saveLimits, listBatches, getBatch, dayKey };
+module.exports = { regroup, finish, unfinish, unbegin, cannotCook, releaseOrder, pullOrder, previousOrders, suggest, createBatch, updateBatch, transition, begin, autoAssign, assignOrder, moveOrder, fillFrom, hints, limits, saveLimits, listBatches, getBatch, dayKey };

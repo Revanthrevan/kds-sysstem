@@ -39,8 +39,9 @@ function start() {
   setInterval(() => { try { app.autoDispatch(); } catch (e) { console.error('auto-dispatch:', e.message); } }, 5000);
 
   // Petpooja prints KOTs to this "network printer": read here, shown on the board, and (if enabled) forwarded byte for byte to the printer on this PC.
+  let copies = 0;                                  // two POS PCs can print in the same millisecond: every copy gets its own name
   createKotListener(buf => {
-    try { fs.writeFileSync(path.join(captures, `${Date.now()}.bin`), buf); } catch (e) { console.error('Could not keep a copy of a print:', e.message); }   // the order matters more than the copy
+    try { fs.writeFileSync(path.join(captures, `${Date.now()}-${++copies}.bin`), buf); } catch (e) { console.error('Could not keep a copy of a print:', e.message); }   // the order matters more than the copy
     const o = app.onKot(parseKot(buf), buf), last = app.lastPrint();
     console.log(o ? `KOT #${o.id}: ${o.items.length} items` : `Ignored a print (${buf.length} bytes, kept in captures)${buf.length >= 8 && last ? ': ' + last.note : ''}`);
   }, { onError: e => console.error('Could not read a KOT:', e.message) }).on('error', fail(KOT_PORT, 'KOT listener')).listen(KOT_PORT, () => console.log(`KOT listener on :${KOT_PORT} (captured KOTs can be forwarded to this PC's printer: Settings > Printer Configuration)`));

@@ -78,8 +78,11 @@ test('a dispatched order leaves the batches that have not started; recall brings
   const api = await startApi(), open = async () => (await api.call('GET', '/api/production')).body.batches.filter(b => b.status === 'PLANNED').reduce((n, b) => n + b.total, 0);
   const a = seedOrder(api.db, [['Masala Dosa', '', 5]], 1); seedOrder(api.db, [['Plain Dosa', '', 2]], 2);
   await api.call('POST', '/api/batches/auto-assign'); assert.equal(await open(), 7);
-  await api.call('POST', '/ready?id=' + a.id); await api.call('POST', '/done?id=' + a.id); assert.equal(await open(), 2);
-  await api.call('POST', '/recall?id=' + a.id); assert.equal(await open(), 7);
+  await api.call('POST', '/done?id=' + a.id); assert.equal(await open(), 2);
+  await api.call('POST', '/recall?id=' + a.id); assert.equal(await open(), 7, 'not ready yet: it must be cooked');
+  await api.call('POST', '/ready?id=' + a.id); await api.call('POST', '/done?id=' + a.id);
+  await api.call('POST', '/recall?id=' + a.id); assert.equal(await open(), 2, 'already ready: it is not cooked twice');
+  await api.call('POST', `/item?id=${a.id}&i=0&ready=0`); assert.equal(await open(), 7, 'switched off: cook it again');
   dbm.run(api.db, 'UPDATE orders SET ready_at = 1 WHERE id = ?', a.id);
   assert.deepEqual(api.app.autoDispatch(), [a.id]); assert.equal(await open(), 2, 'automatic dispatch too');
   await api.close();
