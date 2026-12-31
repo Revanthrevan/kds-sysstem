@@ -326,7 +326,8 @@ table.t tr:first-child td { border-top: 0; }
 .undo:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
 
 /* ===== the board: New orders > tawas > Dispatch ===== */
-.on-board { display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden; }
+/* min-height: on a tablet 100vh does not count the browser's own bar, so the page would be taller than the screen and slide under the top bar */
+.on-board { display: flex; flex-direction: column; min-height: 0; height: 100vh; height: 100dvh; overflow: hidden; }
 .on-board .bar { flex: none; padding: 10px 16px; }
 .kb { flex: 1; min-height: 0; overflow-x: auto; transition: opacity .3s, filter .3s; }
 .kb[hidden] { display: none; }
@@ -388,14 +389,25 @@ table.t tr:first-child td { border-top: 0; }
 .k-foot td:nth-child(2) { font-size: 1.3rem; font-weight: 800; }
 .k-foot td:nth-child(3) { color: var(--muted); }
 .k-foot .tot td { border-top: 1px solid var(--line); }
-@media (min-width: 701px) and (max-width: 1180px) {   /* narrow columns: the table goes on its own line under the number */
+@media (min-width: 701px) and (max-width: 1300px) { .k-no { font-size: 1.5rem; } .k-head { gap: 6px; } .k-foot { padding-inline: 10px; } .k-foot table { font-size: 1rem; } .k-foot th { font-size: .78rem; } .k-foot th + th { padding-left: 6px; } }
+@media (min-width: 701px) and (max-width: 1090px) {   /* narrow columns: the table goes on its own line under the number */
   .k-head { flex-wrap: wrap; }
   .k-head::before { content: ''; order: 2; flex-basis: 100%; height: 0; margin-top: -8px; }
   .k-head .chip { order: 3; }
-  .k-foot { padding-inline: 10px; }
-  .k-foot table { font-size: 1rem; }
-  .k-foot th { font-size: .78rem; }
-  .k-foot th + th { padding-left: 6px; }
+}
+@media (min-width: 701px) and (max-height: 720px) {   /* a tablet on its side: less around the cards, so more orders fit */
+  .on-board .bar { padding-block: 4px; }
+  .k-cols { padding-block: 8px; }
+  .k-top { padding-block: 5px; }
+  .k-top h2 { font-size: 1.2rem; }
+  .k-card { padding-block: 6px 8px; }
+  .k-card + .k-card { margin-top: 6px; }
+  .k-line { padding-block: 2px; }
+  .k-foot { max-height: 34%; padding-block: 5px 6px; }
+  .k-foot table { font-size: 1rem; line-height: 1.25; }
+  .k-foot td { padding-block: 0; }
+  .k-foot td:nth-child(2) { font-size: 1.1rem; }
+  .k-foot .tot { display: none; }                  /* the total on the tawa is already beside its name */
 }
 @media (max-width: 700px) {               /* phone: one column at a time, swipe sideways */
   .kb { scroll-snap-type: x mandatory; }

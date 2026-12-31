@@ -1,5 +1,6 @@
 ; SmashBoard-Setup.exe. Build with installer/build.sh.
 ; Silent use: SmashBoard-Setup.exe /S /PIN=123456 [/PRINTER=SmashKDS] [/OLD=C:\old-smash-board]
+; /NOSTART: do not start the program at the end (installer/update.ps1 starts it itself)
 ; Second POS (only a printer that sends its KOTs to the main PC): SmashBoard-Setup.exe /S /MAIN=192.168.0.10 [/PRINTER=SmashKDS]
 ; Exit codes: 2 Windows too old, 3 settings, 4 ports in use, 5 old data, 6 database, 7 main PC not found, 8 printer
 Unicode true
@@ -45,6 +46,7 @@ Var hMain2
 Var hMain3
 Var hSecond1      ; ... and only for a second POS
 Var hSecond2
+Var NoStart
 
 !define MUI_ICON "smashboard.ico"
 !define MUI_UNICON "smashboard.ico"
@@ -104,6 +106,12 @@ Function .onInit
   ${GetOptions} $0 "/MAIN=" $1               ; "/MAIN=" with nothing after it makes this the main PC again
   ${IfNot} ${Errors}
     StrCpy $Main $1
+  ${EndIf}
+  StrCpy $NoStart 0
+  ClearErrors
+  ${GetOptions} $0 "/NOSTART" $1
+  ${IfNot} ${Errors}
+    StrCpy $NoStart 1
   ${EndIf}
   ${If} ${Silent}
     Call checkSettings
@@ -338,6 +346,13 @@ FunctionEnd
 !macroend
 
 !macro removeProgram                          ; only what the installer put here
+  ${If} ${FileExists} "$INSTDIR\installer\tasks.ps1"
+    nsExec::Exec '${PS} -File "$INSTDIR\installer\tasks.ps1" -Remove'
+    Pop $0
+  ${EndIf}
+  RMDir /r "$INSTDIR\update"
+  RMDir /r "$INSTDIR\previous"
+  Delete "$INSTDIR\update.json"
   RMDir /r "$INSTDIR\src"
   RMDir /r "$INSTDIR\public"
   RMDir /r "$INSTDIR\installer"
@@ -437,6 +452,13 @@ Function installMain
   ${EndIf}
   DeleteRegValue HKLM "${REG}" "Main"
 
+  DetailPrint "Preparing automatic updates..."
+  nsExec::ExecToLog '${PS} -File "$INSTDIR\installer\tasks.ps1"'
+  Pop $0
+  ${If} $0 != 0
+    DetailPrint "Automatic updates are not available on this PC. New versions can still be installed by hand."
+  ${EndIf}
+
   WriteRegStr HKLM "${RUNKEY}" "SmashBoard" '"$INSTDIR\SmashBoard.exe" /startup'
   CreateDirectory "$SMPROGRAMS\Smash Board"
   CreateShortcut "$SMPROGRAMS\Smash Board\Smash Board.lnk" "$INSTDIR\SmashBoard.exe"
@@ -469,6 +491,7 @@ Section "Install"
 
   ; start now, as the normal user and without opening the browser
   ${If} $Main == ""
+  ${AndIf} $NoStart == 0
     CreateShortcut "$INSTDIR\start.lnk" "$INSTDIR\SmashBoard.exe" "/startup"
     Exec '"$WINDIR\explorer.exe" "$INSTDIR\start.lnk"'
     Sleep 3000

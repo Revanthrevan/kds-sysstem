@@ -14,14 +14,24 @@ jobs:
       - run: installer/build.sh && sha256sum dist/SmashBoard-Setup.exe
       - uses: actions/upload-artifact@v4
         with: { name: SmashBoard-Setup, path: dist/SmashBoard-Setup.exe, if-no-files-found: error }
+      - name: Two pretend newer versions, one that cannot start, to test updating
+        run: |
+          mkdir -p dist/next dist/broken
+          VERSION=99.0.0 OUT="$PWD/dist/next/SmashBoard-Setup.exe" installer/build.sh
+          echo 'process.exit(1);' > server.js
+          VERSION=99.0.1 OUT="$PWD/dist/broken/SmashBoard-Setup.exe" installer/build.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: update-tests, path: 'dist/[nb]*/SmashBoard-Setup.exe', if-no-files-found: error, retention-days: 3 }
   test:
     needs: build
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: SmashBoard-Setup, path: dist }
+      - uses: actions/download-artifact@v4
+        with: { name: update-tests, path: dist }
       - run: Get-FileHash dist/SmashBoard-Setup.exe | Format-List; ./installer/test-windows.ps1
         shell: pwsh
   screens:
@@ -38,3 +48,21 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: screens, path: dist/screens }
+  # The shop's PC installs what is published here, so only a version that passed every test is published, and each version only once.
+  release:
+    needs: [build, test, screens]
+    if: github.event_name == 'push' && (github.ref_name == 'main' || github.ref_name == 'claude/fervent-archimedes-zw5pp3')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: SmashBoard-Setup, path: dist }
+      - run: |
+          v=$(sed -n 's/.*"version": *"\([0-9.]*\)".*/\1/p' package.json)
+          if gh release view "v$v" >/dev/null 2>&1; then echo "Version $v is already published"; exit 0; fi
+          printf '{"version":"%s","sha256":"%s"}\n' "$v" "$(sha256sum dist/SmashBoard-Setup.exe | cut -d' ' -f1)" | tee dist/latest.json
+          gh release create "v$v" dist/SmashBoard-Setup.exe dist/latest.json --target "$GITHUB_SHA" --latest --title "Smash Board $v" --notes "Passed all Windows tests. The main PC installs it by itself when the shop is quiet."

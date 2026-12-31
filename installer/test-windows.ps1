@@ -54,7 +54,33 @@ if (-not (Until 15 { Up })) { Start-Process "$app\SmashBoard.exe" '/startup' }
 Check 'the update keeps orders and the PIN' (Until 30 { $t = (Invoke-RestMethod "$base/api/login" -Method Post -ContentType 'application/json' -Body '{"name":"Admin","pin":"246810"}').token; (Invoke-RestMethod "$base/api/screens" -Headers @{ Authorization = "Bearer $t" }).kots_today -ge 1 })
 Check 'the update keeps the printer name' ([bool](Get-Printer -Name 'Dosa KDS' -ErrorAction SilentlyContinue) -and -not (Get-Printer -Name 'SmashKDS' -ErrorAction SilentlyContinue))
 
+# updating by itself: this machine plays the download page, with a newer version, then one that cannot start, then a damaged download
+$site = New-Item -ItemType Directory -Force "$env:TEMP\updates"
+function Publish($version, $file, $sha) { Copy-Item $file "$site\SmashBoard-Setup.exe" -Force; if (-not $sha) { $sha = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower() }; [IO.File]::WriteAllText("$site\latest.json", "{`"version`":`"$version`",`"sha256`":`"$sha`"}") }
+$web = Start-Process python -ArgumentList '-m', 'http.server', '8099', '--bind', '127.0.0.1', '--directory', "`"$site`"" -PassThru -WindowStyle Hidden
+Set-ItemProperty 'HKLM:\Software\SmashBoard' UpdateFrom 'http://127.0.0.1:8099'
+function Result { Get-Content "$app\update.json" -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json }
+function Update { $before = (Result).at; $t = (Invoke-RestMethod "$base/api/login" -Method Post -ContentType 'application/json' -Body '{"name":"Admin","pin":"246810"}').token
+  Invoke-RestMethod "$base/api/updates/install" -Method Post -ContentType 'application/json' -Body '{}' -Headers @{ Authorization = "Bearer $t" } | Out-Null
+  $done = Until 300 { $r = Result; $r.at -ne $before -and $r.state -ne 'installing' -and (Get-ScheduledTask 'Smash Board Update').State -ne 'Running' }; Write-Host "info  update: $(Get-Content "$app\update.json" -Raw)"; $done }
+function Version { (Invoke-RestMethod "$base/ping" -TimeoutSec 3).version }
+$task = New-Object -ComObject Schedule.Service; $task.Connect()
+Check 'a normal Windows user may start the update, not change it' ($task.GetFolder('\').GetTask('Smash Board Update').GetSecurityDescriptor(4) -match '\(A;;0x1200a9;;;BU\)|\(A;;GRGX;;;BU\)|\(A;;FRFX;;;BU\)')
+$here = Version
+Publish '99.0.0' (Resolve-Path "$PSScriptRoot\..\dist\next\SmashBoard-Setup.exe").Path ('0' * 64)
+Check 'a damaged download changes nothing' ((Update) -and (Result).state -eq 'failed' -and (Version) -eq $here)
+Publish '99.0.0' (Resolve-Path "$PSScriptRoot\..\dist\next\SmashBoard-Setup.exe").Path
+Check 'updates by itself to the new version' ((Update) -and (Result).state -eq 'done' -and (Until 20 { (Version) -eq '99.0.0' }))
+$node = Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object ExecutablePath -eq "$app\node.exe"
+Check 'after the update it runs as the normal user, not as the system' ((Invoke-CimMethod -InputObject $node -MethodName GetOwner).User -ne 'SYSTEM')
+Check 'the update kept the orders, the PIN and the printer' ((Invoke-RestMethod "$base/api/screens" -Headers @{ Authorization = "Bearer $((Invoke-RestMethod "$base/api/login" -Method Post -ContentType 'application/json' -Body '{"name":"Admin","pin":"246810"}').token)" }).kots_today -ge 1 -and [bool](Get-Printer -Name 'Dosa KDS'))
+Publish '99.0.1' (Resolve-Path "$PSScriptRoot\..\dist\broken\SmashBoard-Setup.exe").Path
+Check 'a new version that cannot start is taken back' ((Update) -and (Result).state -eq 'failed' -and -not (Result).retry -and (Until 60 { (Version) -eq '99.0.0' }))
+Check 'nothing is left over from updating' (-not (Test-Path "$app\update") -and -not (Test-Path "$app\previous"))
+Stop-Process -Id $web.Id -Force
+
 Start-Process "$app\Uninstall.exe" -ArgumentList '/S' -Wait
+Check 'uninstall removes the update tasks' (Until 40 { -not (Get-ScheduledTask 'Smash Board *' -ErrorAction SilentlyContinue) })
 Check 'uninstall removes the program and the printer' (Until 40 { -not (Test-Path "$app\node.exe") -and -not (Get-Printer -Name 'Dosa KDS' -ErrorAction SilentlyContinue) })
 Check 'uninstall keeps the orders' (Test-Path "$data\smash.db")
 

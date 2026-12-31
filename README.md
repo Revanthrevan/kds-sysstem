@@ -72,6 +72,13 @@ One column for new orders, one for each tawa that is on (Settings > Tawa Configu
 - ••• on a card: **Customer will wait** takes the order off the tawas until **Cook now**; **Cancel order** removes it from the board and the TV (Past orders > Recall brings it back).
 - On a phone, swipe sideways between the columns.
 
+## Updates
+- The main PC looks for a new version by itself (soon after it starts, then every 3 hours) and installs it when no KOT and no tap came for 30 minutes. The board is away for about 2 minutes, then every screen reloads itself. Orders, menu, PIN and printer stay.
+- Settings > Updates: the installed version, **Update now**, **Check now**, and the switch **Update by itself**. The second POS needs no updates.
+- If a new version does not start, the old one is put back and that version is not tried again by itself.
+- For developers: raise `version` in package.json and push. GitHub Actions publishes the installer as a release only after all Windows tests pass; PCs install the newest release. Whoever can push to this repository decides what runs on the shop's PC, so protect that GitHub account with two-step login.
+- **Full screen** (Tools) hides the browser's bars, so more orders fit on a tablet.
+
 ## Who can do what
 - The kitchen board opens straight away: no employee PIN. Settings open by tapping the top-right corner 7 or more times in a row, then the Admin PIN (extra taps never close the PIN box).
 - Settings has a Dark / Light / Auto switch (this screen only; Auto follows the device).

@@ -56,6 +56,11 @@ $('toolsBtn').addEventListener('click', () => {
   const E2 = (t, c, ...k) => { const e = h(t, c); k.flat().forEach(x => x != null && e.append(x.nodeType ? x : document.createTextNode(x))); return e; };
   const tools = SB.modal({ title: 'Tools', build: async body => {
     const pr = h('button', 'btn', 'Print a production slip'); pr.type = 'button'; pr.style.cssText = 'display:block;width:100%;margin-bottom:12px'; pr.addEventListener('click', () => { tools.close(); SB.printSlipDialog().catch(e => SB.toast(e.message)); }); body.append(pr);
+    const root = document.documentElement;
+    if (root.requestFullscreen) {                  // on a tablet this gives the browser's own bars to the board
+      const fs = h('button', 'btn', document.fullscreenElement ? 'Leave full screen' : 'Full screen'); fs.type = 'button'; fs.style.cssText = pr.style.cssText;
+      fs.addEventListener('click', () => { tools.close(); (document.fullscreenElement ? document.exitFullscreen() : root.requestFullscreen()).catch(() => SB.toast('This browser does not allow full screen')); }); body.append(fs);
+    }
     const st = await SB.api('GET', '/api/state'); SB.perms = st.perms;
     if (st.perms.menu) { const b = h('button', 'btn', 'Add a dosa to the menu'); b.type = 'button'; b.style.cssText = 'display:block;width:100%;margin-bottom:12px'; b.addEventListener('click', () => SB.addMenuItemDialog('', () => {})); body.append(b); }
     if (st.perms.tawas) {

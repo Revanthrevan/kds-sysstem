@@ -37,6 +37,12 @@ function start() {
   setInterval(() => app.send('ping', 1), 10000);
   setInterval(() => { try { app.autoDispatch(); } catch (e) { console.error('auto-dispatch:', e.message); } }, 5000);
 
+  // new versions: look soon after the start (the shop is often still quiet then) and every 3 hours; install only in a quiet half hour
+  if (app.updater.supported) {
+    const look = () => app.updater.check().then(app.updateTick).catch(e => console.error('update:', e.message));
+    setTimeout(look, 20000); setInterval(look, 3 * 3600000); setInterval(() => app.updateTick().catch(e => console.error('update:', e.message)), 60000);
+  }
+
   // Petpooja prints KOTs to this "network printer": read here, shown on the board, and (if enabled) forwarded byte for byte to the printer on this PC.
   let copies = 0;                                  // two POS PCs can print in the same millisecond: every copy gets its own name
   createKotListener(buf => {

@@ -15,13 +15,14 @@ const { FIELDS, FORMATS, PAPER } = require('./fields');
 const display = require('./display');
 const screens = require('./screens');
 const speech = require('./speech');
+const updates = require('./updates');
 const rawprint = require('./rawprint');
 const { isKot } = require('./kot');
 const { createSpeaker } = require('./speaker');
 const petpooja = require('./petpooja');
 const kotslip = require('./kotslip');
 
-const BUILD = 12;   // the pages compare this with their own number: a page newer than the running program tells the person to restart it
+const BUILD = 13;   // the pages compare this with their own number: a page newer than the running program tells the person to restart it
 
 function createApp(db, opts = {}) {
   const publicDir = opts.publicDir || path.join(__dirname, '..', 'public');
@@ -163,6 +164,19 @@ function createApp(db, opts = {}) {
     refresh('print'); return r;
   });
 
+  // ---- new versions of the program ----
+  const updater = updates.create(opts.updater);
+  let lastTouch = 0;                               // the last tap on any screen; with the last KOT it tells whether the shop is quiet
+  const autoUpdate = () => getSetting(db, 'auto_update', true) !== false;
+  const updatesView = v => ({ ...v, auto: autoUpdate() });
+  const lastActivity = () => Math.max(lastTouch, lastPrint ? lastPrint.at : 0, (get(db, 'SELECT MAX(received_at) AS t FROM orders') || {}).t || 0);
+  const updating = () => send('updating', 1);      // the screens say "updating" instead of "offline" while the program restarts
+  route('GET', '/api/updates', 'admin', () => updatesView(updater.view()));
+  route('POST', '/api/updates/check', 'admin', async () => updatesView(await updater.check()));
+  route('POST', '/api/updates/install', 'admin', async c => { if (!updater.supported) throw bad('Updates work only on the main PC, installed with SmashBoard-Setup'); const v = await updater.install(); audit(db, c.user.name, 'update_start', 'settings', 'version', { from: v.version, to: v.latest }); updating(); return updatesView(v); });
+  route('PUT', '/api/updates', 'admin', c => { setSetting(db, 'auto_update', c.body.auto === true); audit(db, c.user.name, 'settings_update', 'settings', 'auto_update', { auto: autoUpdate() }); return updatesView(updater.view()); });
+  const updateTick = async () => { const went = await updater.tick({ auto: autoUpdate(), lastActivity: lastActivity() }); if (went) { audit(db, 'system', 'update_start', 'settings', 'version', updater.view()); updating(); } return went; };
+
   route('GET', '/api/audit', 'admin', () => listAudit(db, { limit: 300 }));
   const settingsView = () => ({ outlet_name: getSetting(db, 'outlet_name', ''), slip_allow_details: getSetting(db, 'slip_allow_details', false) === true, employee_perms: auth.perms(db) });
   route('GET', '/api/settings', 'admin', () => settingsView());
@@ -208,7 +222,7 @@ function createApp(db, opts = {}) {
     if (!o) throw new HttpError(404, 'Not found');
     send('order', o); refresh('production'); audit(db, 'kitchen screen', 'order_recall', 'order', o.id, null); return o;
   });
-  route('GET', '/ping', null, () => ({ kds: true, prints }));   // prints: how many arrived since the start (a second POS uses it to check its connection)
+  route('GET', '/ping', null, () => ({ kds: true, prints, version: updates.VERSION }));   // prints: how many arrived since the start (a second POS uses it to check its connection)
 
   async function handle(req, res) {
     const cors = { 'Access-Control-Allow-Origin': '*' };
@@ -216,8 +230,10 @@ function createApp(db, opts = {}) {
     try { url = new URL(req.url, 'http://x'); } catch (e) { res.writeHead(400, cors); return res.end('Bad address'); }   // e.g. "//" from a network scanner
     if (req.method === 'OPTIONS') { res.writeHead(204, { ...cors, 'Access-Control-Allow-Headers': 'content-type, authorization', 'Access-Control-Allow-Methods': 'GET,POST,PUT' }); return res.end(); }
 
+    if (req.method !== 'GET' && req.method !== 'HEAD') lastTouch = Date.now();
     if (url.pathname === '/events') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', ...cors });
+      res.write(`event: hello\ndata: ${JSON.stringify({ version: updates.VERSION })}\n\n`);   // a page from before an update reloads itself
       res.write(`event: init\ndata: ${JSON.stringify(orders.openOrders(db))}\n\n`);
       res.role = url.searchParams.get('role') === 'tv' ? 'tv' : 'screen';
       clients.add(res); req.on('close', () => clients.delete(res));
@@ -348,7 +364,6 @@ function createApp(db, opts = {}) {
     if (raw && !parsed.raw) parsed = { ...parsed, raw };
     const o = orders.ingest(db, parsed);
     seenPrint(raw, 'order', `KOT ${o.kotNo || o.id} received (${o.items.length} items)`);
-   
     send('order', o);
     refresh('production');
     // A KOT that arrives as plain text (the "kds" Text Only driver, as in a real capture) has lost the POS layout: every word is its own line.
@@ -367,7 +382,7 @@ function createApp(db, opts = {}) {
     return done;
   }
 
-  return { voice, handle, onKot, onWebhook, lastPrint: () => lastPrint, forwardKot, send, clients, production, autoDispatch };
+  return { voice, handle, onKot, onWebhook, lastPrint: () => lastPrint, forwardKot, send, clients, production, autoDispatch, updater, updateTick };
 }
 
 function readJson(req) {

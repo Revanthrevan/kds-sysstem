@@ -14,7 +14,7 @@ const split = s => s.split(/[\n,]+/).map(x => x.trim()).filter(Boolean);
 const dirtyGuard = { dirty: false };
 addEventListener('beforeunload', e => { if (dirtyGuard.dirty) { e.preventDefault(); e.returnValue = ''; } });
 
-const SECTIONS = [['menu', 'Menu & Production'], ['tawas', 'Tawa Configuration'], ['templates', 'Production Templates'], ['orders', 'Order Source'], ['printers', 'Printer Configuration'], ['screens', 'Screens & Connection'], ['display', 'Customer Display'], ['access', 'Access & PIN'], ['history', 'Print History']];
+const SECTIONS = [['menu', 'Menu & Production'], ['tawas', 'Tawa Configuration'], ['templates', 'Production Templates'], ['orders', 'Order Source'], ['printers', 'Printer Configuration'], ['screens', 'Screens & Connection'], ['display', 'Customer Display'], ['access', 'Access & PIN'], ['history', 'Print History'], ['updates', 'Updates']];
 
 SB.renderSettings = async function (section) {
   const root = $('settingsView');
@@ -33,7 +33,7 @@ SB.renderSettings = async function (section) {
     return;
   }
   dirtyGuard.dirty = false;
-  const pages = { menu: menuPage, tawas: tawasPage, templates: templatesPage, orders: orderSourcePage, printers: printersPage, screens: screensPage, display: displayPage, access: accessPage, history: historyPage };
+  const pages = { menu: menuPage, tawas: tawasPage, templates: templatesPage, orders: orderSourcePage, printers: printersPage, screens: screensPage, display: displayPage, access: accessPage, history: historyPage, updates: updatesPage };
   try { await (pages[section] || menuPage)(page); } catch (e) { page.append(E('div', 'card', 'Could not load: ' + e.message)); }
 };
 
@@ -77,6 +77,27 @@ async function menuPage(page) {
     E('td', null, btn('Edit', 'sm', async () => SB.addMenuItemDialog(null, reload, m)))));
   page.append(E('div', 'row', btn('Add variety', 'primary', async () => SB.addMenuItemDialog('', reload))),
     E('div', 'card tablewrap', menu.length ? E('table', 't', E('thead', null, E('tr', null, ['Variety', 'Printer names', 'Modifiers', 'Tawas', 'Type', 'Status', ''].map(x => h('th', null, x)))), E('tbody', null, rows)) : h('p', 'muted', 'No varieties yet. Add your dosas, or add them from the orders that come in.')));
+}
+
+/* ---------- Updates ---------- */
+async function updatesPage(page) {
+  const card = E('div', 'card form'), auto = chk(true, 'Update by itself', 'Only when no KOT and no tap came for 30 minutes');
+  auto.box.addEventListener('change', async () => { try { await SB.api('PUT', '/api/updates', { auto: auto.box.checked }); SB.toast(auto.box.checked ? 'Updates install by themselves' : 'Updates wait for you'); } catch (e) { auto.box.checked = !auto.box.checked; SB.toast(e.message); } });
+  const paint = u => {
+    auto.box.checked = u.auto; card.textContent = '';
+    const say = u.installing ? 'Installing the new version. The board is away for about 2 minutes and comes back by itself.' : u.available ? `Version ${u.latest} is ready.` : u.offline ? 'Could not look for a new version. Is this PC connected to the internet?' : u.checked_at ? 'This is the newest version.' : 'Not checked yet.';
+    card.append(h('strong', null, `Smash Board ${u.version}`), h('p', 'muted', say));
+    if (u.updated_at) card.append(h('p', 'muted small', `Last update: ${new Date(u.updated_at).toLocaleString()}`));
+    if (u.failed) card.append(h('p', 'muted', `The last update did not work: ${u.failed}`));
+    if (!u.supported) { card.append(h('p', 'muted', 'Automatic updates work on the main PC, installed with SmashBoard-Setup.')); return; }
+    const row = h('div', 'row');
+    if (u.available && !u.installing) row.append(btn('Update now', 'primary', async () => {
+      if (!await SB.confirm({ title: `Update to ${u.latest}?`, message: 'The board and the TV stop for about 2 minutes. Orders are kept, and KOTs printed meanwhile arrive after it.', ok: 'Update now' })) return;
+      paint(await SB.api('POST', '/api/updates/install', {})); }));
+    row.append(btn('Check now', '', async () => paint(await SB.api('POST', '/api/updates/check', {})))); card.append(row, auto.label);
+  };
+  page.append(h('h1', null, 'Updates'), h('p', 'lead', 'New versions of Smash Board. Orders, menu, PIN and printer stay the same.'), card);
+  paint(await SB.api('GET', '/api/updates'));
 }
 
 /* ---------- Tawa Configuration ---------- */

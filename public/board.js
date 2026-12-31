@@ -199,15 +199,21 @@ function setState(s) {
   document.body.classList.toggle('offline', s === 'offline');
   $('offline').hidden = s !== 'offline';
 }
+// after an update the page loads itself again, but never while someone is typing or deciding something
+let pageVersion = '';
+const offlineText = $('offline').textContent;
+function freshPage() { if (document.querySelector('.modal') || dirtyGuard.dirty) return void setTimeout(freshPage, 3000); location.reload(); }
 function open() {
   if (es) es.close();
   lastTry = lastSeen = Date.now();
   es = new EventSource('/events');
-  es.onopen = () => { lastSeen = Date.now(); setState('live'); loadTawas(); };
+  es.onopen = () => { lastSeen = Date.now(); setState('live'); $('offline').textContent = offlineText; loadTawas(); };
   es.onerror = () => { if (state === 'live') setState('connecting'); };
   const on = (ev, fn) => es.addEventListener(ev, e => { lastSeen = Date.now(); setState('live'); if (fn) fn(JSON.parse(e.data)); });
   const reset = list => { orders.clear(); for (const o of list) orders.set(o.id, o); loadTawas(); render(); };
   const put = o => { orders.set(o.id, o); render(); };
+  on('hello', v => { if (!pageVersion) pageVersion = v.version; else if (v.version !== pageVersion) freshPage(); });
+  on('updating', () => { $('offline').textContent = 'Updating Smash Board. It is back in about 2 minutes; KOTs printed now arrive after that.'; });
   on('ping'); on('init', reset); on('orders', reset); on('order', put); on('update', put);
   on('done', ({ id }) => { orders.delete(id); render(); });
   on('refresh', ({ topic }) => { if (topic === 'display') loadAuto(); if (topic === 'settings' && SB.refreshState) SB.refreshState(); });
