@@ -11,8 +11,8 @@ jobs:
     steps:
       - shell: powershell
         run: |
-          function Ps($a) { powershell -NoProfile -Command $a }
-          function Listed($n) { (Ps "@(Get-PrinterPort | Where-Object Name -eq '$n').Count") }
+          function Fresh($a) { powershell -NoProfile -Command $a }
+          function Listed($n) { (Fresh "@(Get-PrinterPort | Where-Object Name -eq '$n').Count") }
           function Reg($n) { Test-Path "HKLM:\SYSTEM\CurrentControlSet\Control\Print\Monitors\Standard TCP/IP Port\Ports\$n" }
           Add-PrinterDriver -Name 'Generic / Text Only'
           foreach ($case in 'plain','under_score','printer','printed') {
