@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Uses the packed app the way a person does, on an emulated Android device:  test-emulator.sh tablet|tv <system image> <device>
+# The emulator sees this computer as 10.0.2.2, an ordinary address on its own network, so the search for the main PC is the real one.
+set -euo pipefail
+kind=$1 image=$2 device=$3; root=$(cd "$(dirname "$0")/.." && pwd); sdk=${ANDROID_HOME:?}
+export PATH="$sdk/cmdline-tools/latest/bin:$sdk/platform-tools:$sdk/emulator:$PATH"
+work=$(mktemp -d); app=app.smashboard; server=
+
+yes | sdkmanager --licenses > /dev/null 2>&1 || true
+sdkmanager --install "$image" emulator platform-tools > /dev/null
+echo no | avdmanager create avd -n test -k "$image" -d "$device" > /dev/null
+emulator -avd test -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 3072 > "$work/emulator.log" 2>&1 & emulator=$!
+trap 'kill $emulator $server 2>/dev/null || true' EXIT
+
+shot() { adb exec-out screencap -p > "$work/s.png"; convert "$work/s.png" -resize 1280x -quality 70 "$work/s.jpg" 2>/dev/null || ffmpeg -loglevel error -y -i "$work/s.png" -vf scale=1280:-1 -q:v 6 "$work/s.jpg"; base64 -w 4000 "$work/s.jpg" | sed "s/^/PIC $kind-$1 /"; }
+fail() { echo "FAIL  $1"; curl -s http://127.0.0.1:3100/test || true; adb shell uiautomator dump /sdcard/u.xml > /dev/null 2>&1 && adb shell cat /sdcard/u.xml | grep -o 'text="[^"]\+"' | head -30; adb logcat -d -t 400 | grep -iE "smashboard|AndroidRuntime|chromium" | tail -40; shot stuck; exit 1; }
+until_ok() { local what=$1 seconds=$2; shift 2; local end=$((SECONDS + seconds)); while [ $SECONDS -lt $end ]; do if "$@" > /dev/null 2>&1; then echo "ok    $what"; return; fi; sleep 1; done; fail "$what"; }
+ui() { adb shell rm -f /sdcard/u.xml; adb shell uiautomator dump /sdcard/u.xml > /dev/null 2>&1; adb shell cat /sdcard/u.xml; }
+sees() { ui | grep -qF "text=\"$1"; }
+tap() { local b; b=$(ui | grep -oE "text=\"$1\"[^>]*bounds=\"\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]\"" | head -1 | grep -oE '\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]' | tr -c '0-9\n' ' '); [ -n "$b" ] || fail "no '$1' to tap"; set -- $b; adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2)); }
+start_pc() { node --no-warnings "$root/android/test-server.js" > "$work/server.log" 2>&1 & server=$!; for _ in $(seq 40); do curl -sf http://127.0.0.1:3100/ping > /dev/null && return; sleep 0.25; done; cat "$work/server.log"; exit 1; }
+stop_pc() { kill $server; wait $server 2>/dev/null || true; }
+connected() { curl -sf http://127.0.0.1:3100/test | grep -q "\"$1\":[1-9]"; }
+open_app() { adb shell am start -W -n $app/.MainActivity > /dev/null; }
+on_top() { adb shell dumpsys activity activities | grep -E "ResumedActivity" | grep -q $app; }
+
+timeout 300 adb wait-for-device
+for _ in $(seq 200); do [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; sleep 1.5; done
+adb root > /dev/null; sleep 3; adb wait-for-device
+adb shell settings put global window_animation_scale 0; adb shell settings put secure immersive_mode_confirmations confirmed
+echo "info  Android $(adb shell getprop ro.build.version.release), page engine $(adb shell dumpsys webviewupdate | grep -i 'current webview package' | head -1)"
+until_ok 'the app installs' 90 adb install -r "$root/public/SmashBoard.apk"
+
+if [ "$kind" = tv ]; then role=tv; else role=board; fi
+start_pc
+open_app
+until_ok 'asks what this screen is for' 40 sees 'What is this screen for?'; shot 1-question
+if [ "$kind" = tv ]; then adb shell input keyevent DPAD_DOWN; sleep 1; adb shell input keyevent DPAD_CENTER; else tap 'Kitchen board'; fi      # the TV with its remote control only
+until_ok 'finds the main PC by itself and shows the page' 60 connected $role
+sleep 8; shot 2-page
+if [ "$kind" = tv ]; then
+  curl -s -X POST "http://127.0.0.1:3100/announce?id=1"
+  until_ok 'the TV asks for the spoken sentence without a press' 30 connected spoken; sleep 3; shot 3-spoken
+fi
+adb shell dumpsys window | grep -q 'KEEP_SCREEN_ON' && echo 'ok    keeps the screen on' || fail 'keeps the screen on'
+
+adb shell input keyevent BACK; until_ok 'Back opens the menu' 20 sees 'Search for the main PC again'; shot 4-menu; adb shell input keyevent BACK
+
+stop_pc; sleep 25; start_pc
+until_ok 'comes back after the main PC restarts' 60 connected $role
+
+adb shell am force-stop $app; stop_pc; open_app
+until_ok 'says so when the main PC is off' 40 sees 'The main PC does not answer'; shot 5-off
+start_pc; until_ok 'opens by itself when the main PC is on again' 60 connected $role
+
+adb shell am force-stop $app; adb shell "sed -i 's/10\.0\.2\.2:/10.0.2.77:/' /data/data/$app/shared_prefs/app.xml"; adb shell grep -q 10.0.2.77 /data/data/$app/shared_prefs/app.xml || fail 'address not changed for the test'
+open_app; until_ok 'finds the main PC at its new address' 120 connected $role
+
+adb shell appops set $app SYSTEM_ALERT_WINDOW allow; adb shell input keyevent HOME; sleep 2; adb shell am force-stop $app; adb shell am start -W -n $app/.MainActivity > /dev/null; adb shell input keyevent HOME; sleep 12
+adb shell am broadcast -a android.intent.action.BOOT_COMPLETED -p $app > /dev/null; until_ok 'opens when the device starts, if that is allowed' 30 on_top
+
+if [ "$kind" = tablet ]; then
+  stop_pc; adb shell pm clear $app > /dev/null; open_app; until_ok 'starts again from nothing' 30 sees 'What is this screen for?'; tap 'Kitchen board'
+  until_ok 'says when no main PC is found' 60 sees 'The main PC was not found'; shot 6-not-found
+  start_pc; tap 'Or type the address[^"]*'; sleep 2; adb shell input text 10.0.2.2; sleep 1; shot 7-typing; adb shell input keyevent ENTER
+  until_ok 'connects to a typed address' 40 connected board
+fi
+if adb logcat -d | grep -A12 'FATAL EXCEPTION' | grep $app; then fail 'the app crashed'; fi
+echo "All app checks passed on the $kind."

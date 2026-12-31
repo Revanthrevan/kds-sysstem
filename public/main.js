@@ -57,7 +57,7 @@ $('toolsBtn').addEventListener('click', () => {
   const tools = SB.modal({ title: 'Tools', build: async body => {
     const pr = h('button', 'btn', 'Print a production slip'); pr.type = 'button'; pr.style.cssText = 'display:block;width:100%;margin-bottom:12px'; pr.addEventListener('click', () => { tools.close(); SB.printSlipDialog().catch(e => SB.toast(e.message)); }); body.append(pr);
     const root = document.documentElement;
-    if (root.requestFullscreen) {                  // on a tablet this gives the browser's own bars to the board
+    if (document.fullscreenEnabled) {                  // on a tablet this gives the browser's own bars to the board
       const fs = h('button', 'btn', document.fullscreenElement ? 'Leave full screen' : 'Full screen'); fs.type = 'button'; fs.style.cssText = pr.style.cssText;
       fs.addEventListener('click', () => { tools.close(); (document.fullscreenElement ? document.exitFullscreen() : root.requestFullscreen()).catch(() => SB.toast('This browser does not allow full screen')); }); body.append(fs);
     }

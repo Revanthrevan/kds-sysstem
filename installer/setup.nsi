@@ -462,6 +462,7 @@ Function installMain
   WriteRegStr HKLM "${RUNKEY}" "SmashBoard" '"$INSTDIR\SmashBoard.exe" /startup'
   CreateDirectory "$SMPROGRAMS\Smash Board"
   CreateShortcut "$SMPROGRAMS\Smash Board\Smash Board.lnk" "$INSTDIR\SmashBoard.exe"
+  CreateShortcut "$SMPROGRAMS\Smash Board\Smash Board Customer TV.lnk" "$INSTDIR\SmashBoard.exe" "/tv"
   CreateShortcut "$SMPROGRAMS\Smash Board\Reset Admin PIN.lnk" "$INSTDIR\reset-pin.bat"
   Delete "$DESKTOP\Smash Board.url"
   CreateShortcut "$DESKTOP\Smash Board.lnk" "$INSTDIR\SmashBoard.exe"

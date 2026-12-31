@@ -22,7 +22,7 @@ const { createSpeaker } = require('./speaker');
 const petpooja = require('./petpooja');
 const kotslip = require('./kotslip');
 
-const BUILD = 13;   // the pages compare this with their own number: a page newer than the running program tells the person to restart it
+const BUILD = 14;   // the pages compare this with their own number: a page newer than the running program tells the person to restart it
 
 function createApp(db, opts = {}) {
   const publicDir = opts.publicDir || path.join(__dirname, '..', 'public');
@@ -272,14 +272,15 @@ function createApp(db, opts = {}) {
       }
     }
 
+    if (url.pathname === '/app') { res.writeHead(302, { Location: '/SmashBoard.apk' }); return res.end(); }   // short enough to type on a TV
     if (url.pathname.startsWith('/api/')) { res.writeHead(404, { 'Content-Type': 'application/json' }); return res.end('{"error":"Not found"}'); }
     const file = url.pathname === '/' ? '/index.html' : url.pathname === '/display' ? '/display.html' : url.pathname;
     const full = path.join(publicDir, path.normalize(file).replace(/^(\.\.[/\\])+/, ''));
     if (!full.startsWith(publicDir)) { res.writeHead(403); return res.end(); }
     fs.readFile(full, (err, data) => {
       if (err) { res.writeHead(404); return res.end('Not found'); }
-      const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json' };
-      res.writeHead(200, { 'Content-Type': types[path.extname(full)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+      const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json', '.apk': 'application/vnd.android.package-archive' };
+      res.writeHead(200, { 'Content-Type': types[path.extname(full)] || 'application/octet-stream', 'Content-Length': data.length, 'Cache-Control': 'no-cache' });
       res.end(data);
     });
   }

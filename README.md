@@ -72,6 +72,11 @@ One column for new orders, one for each tawa that is on (Settings > Tawa Configu
 - ••• on a card: **Customer will wait** takes the order off the tawas until **Cook now**; **Cancel order** removes it from the board and the TV (Past orders > Recall brings it back).
 - On a phone, swipe sideways between the columns.
 
+## Without a browser
+- **Android tablet, phone, Android TV or Google TV:** install `SmashBoard.apk`. On the device open `http://<main PC>:3100/app` (Settings > Screens & Connection shows a code to scan), open the file, allow the installation. The app finds the main PC by itself and asks once: kitchen board or customer TV. It keeps the screen on and follows the PC if its address changes. The **Back** button shows its menu.
+- **Windows:** the desktop icon opens the board in its own window. **Smash Board Customer TV** in the Start menu shows the customer screen, on the second monitor if there is one (Alt+F4 closes it). Neither needs to stay open: orders arrive as long as the icon near the clock is there.
+- For developers: `android/build.sh` builds the app. The pages come from the main PC, so the app changes only when `android/` changes. Its signing key is not in this repository; an app signed with another key can be installed only after removing the old one.
+
 ## Updates
 - The main PC looks for a new version by itself (soon after it starts, then every 3 hours) and installs it when no KOT and no tap came for 30 minutes. The board is away for about 2 minutes, then every screen reloads itself. Orders, menu, PIN and printer stay.
 - Settings > Updates: the installed version, **Update now**, **Check now**, and the switch **Update by itself**. The second POS needs no updates.

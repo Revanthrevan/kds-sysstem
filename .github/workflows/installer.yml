@@ -1,7 +1,7 @@
-name: Windows installer
+name: Smash Board
 on:
   push:
-    paths: ['installer/**', 'src/**', 'public/**', 'server.js', 'reset-pin.js', 'package.json', 'setup-printer.*', 'check-connection.bat', '.github/workflows/installer.yml']
+    paths: ['installer/**', 'android/**', 'src/**', 'public/**', 'server.js', 'reset-pin.js', 'package.json', 'setup-printer.*', 'check-connection.bat', '.github/workflows/installer.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -48,9 +48,25 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: screens, path: dist/screens }
+  # The packed app on an Android tablet and on an Android TV
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { kind: tablet, image: 'system-images;android-34;google_apis;x86_64', device: pixel_c }
+          - { kind: tv, image: 'system-images;android-31;android-tv;x86', device: tv_1080p }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: sudo chmod 666 /dev/kvm
+      - run: android/test-emulator.sh ${{ matrix.kind }} '${{ matrix.image }}' ${{ matrix.device }}
   # The shop's PC installs what is published here, so only a version that passed every test is published, and each version only once.
   release:
-    needs: [build, test, screens]
+    needs: [build, test, screens, android]
     if: github.event_name == 'push' && (github.ref_name == 'main' || github.ref_name == 'claude/fervent-archimedes-zw5pp3')
     runs-on: ubuntu-latest
     permissions:
@@ -65,4 +81,4 @@ jobs:
           v=$(sed -n 's/.*"version": *"\([0-9.]*\)".*/\1/p' package.json)
           if gh release view "v$v" >/dev/null 2>&1; then echo "Version $v is already published"; exit 0; fi
           printf '{"version":"%s","sha256":"%s"}\n' "$v" "$(sha256sum dist/SmashBoard-Setup.exe | cut -d' ' -f1)" | tee dist/latest.json
-          gh release create "v$v" dist/SmashBoard-Setup.exe dist/latest.json --target "$GITHUB_SHA" --latest --title "Smash Board $v" --notes "Passed all Windows tests. The main PC installs it by itself when the shop is quiet."
+          gh release create "v$v" dist/SmashBoard-Setup.exe dist/latest.json public/SmashBoard.apk --target "$GITHUB_SHA" --latest --title "Smash Board $v" --notes "Passed all tests. The main PC installs it by itself when the shop is quiet. SmashBoard.apk is the app for Android tablets, phones and TVs."

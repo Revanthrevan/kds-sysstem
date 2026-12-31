@@ -436,6 +436,7 @@ function speakNow(ev) {
   try { synth.speak(u); } catch (e) { finish(); }
 }
 // Browsers allow sound only after a real press (click, OK on the remote, tap). A touch-START does not count on iPhones, so it is not used.
+const inApp = new URLSearchParams(location.search).has('app');   // opened by the Android app or the Windows window: both allow sound without a press
 function unlock() {
   if (unlocked) return;
   try { const A = window.AudioContext || window.webkitAudioContext; if (A) { chime.ctx = chime.ctx || new A(); if (chime.ctx.resume) chime.ctx.resume(); } } catch (e) {}
@@ -504,12 +505,13 @@ function connect() {
 const tick = () => { $('clock').textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); };
 addEventListener('resize', () => { layout(); fitMsg($('msgA')); fitMsg($('msgB')); });
 tick(); setInterval(tick, 15000); setInterval(load, 3000);
+if (inApp) unlock();
 loadCfg(); load(); connect(); requestAnimationFrame(frame);
 // a short loss of connection is silent; a longer one dims the numbers and says "Reconnecting"
 setInterval(() => { const bad = Date.now() - lastOk > 25000 || (esBad && Date.now() - esBad > 8000); $('conn').style.display = bad ? 'inline-block' : 'none'; document.body.classList.toggle('stale', !!bad); }, 2000);
 // TV browsers slowly get heavy after a day: when nothing is on screen, start fresh
 const loadedAt = Date.now();
-setInterval(() => { if (Date.now() - loadedAt > 20 * 3600e3 && !cards.size && !speaking && !unlocked) location.reload(); }, 10 * 60e3);   // never throw away the one OK press: a TV that already has sound keeps its page (it still reloads when the program restarts)
+setInterval(() => { if (Date.now() - loadedAt > 20 * 3600e3 && !cards.size && !speaking && (!unlocked || inApp)) location.reload(); }, 10 * 60e3);   // never throw away the one OK press: a TV that already has sound keeps its page (it still reloads when the program restarts)
 // the first press of OK makes the page fill the TV screen (browsers allow that only after a press); keep the screen awake where the browser allows it
 ['click', 'keydown', 'touchend'].forEach(ev => addEventListener(ev, () => { try { const d = document.documentElement; if (!document.fullscreenElement && d.requestFullscreen) { const p = d.requestFullscreen(); p && p.catch && p.catch(() => {}); } } catch (e) {} }, { once: true, passive: true }));
 const keepAwake = async () => { try { if (navigator.wakeLock && document.visibilityState === 'visible') await navigator.wakeLock.request('screen'); } catch (e) {} };

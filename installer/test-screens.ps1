@@ -48,5 +48,13 @@ Press 'Finish'
 Until 30 { (Invoke-RestMethod http://127.0.0.1:3100/ping -TimeoutSec 2).kds }
 $token = (Invoke-RestMethod http://127.0.0.1:3100/api/login -Method Post -ContentType 'application/json' -Body '{"name":"Admin","pin":"135790"}').token
 if (-not $token -or -not (Get-Printer -Name 'SmashKDS')) { throw 'The PIN or the printer is missing' }
-Start-Sleep 5; Shot '3-running'
+function Windows($title) { @($A::RootElement.FindAll($T::Children, $C1) | Where-Object { $_.Current.ClassName -like 'Chrome_WidgetWin*' -and $_.Current.Name -eq $title }) }
+$env:PICTURES_IN_LOG = '1'
+Until 60 { (Windows 'Smash Board').Count -eq 1 }; Start-Sleep 4; Shot '3-running'
+$exe = "$env:ProgramFiles\Smash Board\SmashBoard.exe"
+Start-Process $exe; Start-Sleep 6
+if ((Windows 'Smash Board').Count -ne 1) { throw 'The icon opened a second board window instead of showing the first' }
+Start-Process $exe '/tv'; Until 60 { (Windows 'Order Status').Count -eq 1 }; Start-Sleep 5; Shot '4-tv'
+$tv = (Windows 'Order Status')[0].Current.BoundingRectangle; $all = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+Write-Host "TV window $tv screen $all"; if ($tv.Width -lt $all.Width -or $tv.Height -lt $all.Height) { throw 'The TV window does not fill the screen' }
 Write-Host 'Installer screens passed.'

@@ -19,7 +19,7 @@ cp "$here/first-run.js" "$here/tasks.ps1" "$here/update.ps1" "$stage/installer";
 cp "$cache/node.exe" "$stage"; cp "$cache/LICENSE" "$stage/NODE-LICENSE.txt"
 
 x86_64-w64-mingw32-windres -I "$here" "$here/launcher.rc" -O coff -o "$work/launcher.o"
-x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -Werror -mwindows -static -s "$here/launcher.c" "$work/launcher.o" -o "$stage/SmashBoard.exe" -lws2_32 -lshell32 -lole32
+x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -Werror -mwindows -static -s "$here/launcher.c" "$work/launcher.o" -o "$stage/SmashBoard.exe" -lws2_32 -lshell32 -lole32 -ladvapi32
 
 cd "$here"
 makensis -V2 -WX -DVERSION="$version" -DSTAGE="$stage" -DOUT="$out" setup.nsi

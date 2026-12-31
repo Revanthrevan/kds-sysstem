@@ -1,5 +1,6 @@
 // SmashBoard.exe: runs the bundled Node.js program without a window, restarts it if it stops, and shows a tray icon.
-// Started a second time (desktop shortcut) it only opens the kitchen board in the browser.
+// Started a second time (desktop shortcut) it only opens the kitchen board, in a window of its own without tabs or address bar.
+//   /startup  no window (start with Windows)      /tv  the customer screen, on the second monitor if there is one
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -22,9 +23,51 @@ static NOTIFYICONDATAW tray;
 static UINT taskbarCreated;
 static wchar_t dir[MAX_PATH], dataDir[MAX_PATH], logFile[MAX_PATH + 32], webPort[16];
 
-static void openPage(const wchar_t *path) {
-  wchar_t url[128];
-  swprintf(url, 128, L"http://localhost:%ls%ls", webPort, path);
+// Chrome or Edge (every Windows 10 and 11 has Edge) can show one page as a plain window
+static int findBrowser(wchar_t *exe) {
+  const wchar_t *names[] = { L"chrome.exe", L"msedge.exe" }; HKEY roots[] = { HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER };
+  for (int n = 0; n < 2; n++) for (int r = 0; r < 2; r++) {
+    wchar_t key[128]; DWORD size = MAX_PATH * sizeof(wchar_t);
+    swprintf(key, 128, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\%ls", names[n]);
+    if (RegGetValueW(roots[r], key, NULL, RRF_RT_REG_SZ, NULL, exe, &size) == ERROR_SUCCESS && GetFileAttributesW(exe) != INVALID_FILE_ATTRIBUTES) return 1;
+  }
+  return 0;
+}
+
+struct search { int tv; HWND found; };
+static BOOL CALLBACK isOurWindow(HWND w, LPARAM p) {
+  struct search *s = (struct search *)p; wchar_t cls[64], title[128]; const wchar_t *end = L"Smash Board";
+  if (!IsWindowVisible(w) || !GetClassNameW(w, cls, 64) || wcsncmp(cls, L"Chrome_WidgetWin", 16) || !GetWindowTextW(w, title, 128)) return TRUE;
+  size_t n = wcslen(title), e = wcslen(end);                     // in a normal browser window the title ends with the browser's name
+  if (s->tv ? wcscmp(title, L"Order Status") == 0 : n >= e && wcscmp(title + n - e, end) == 0) { s->found = w; return FALSE; }
+  return TRUE;
+}
+
+static BOOL CALLBACK secondMonitor(HMONITOR m, HDC dc, LPRECT r, LPARAM p) {
+  (void)dc; MONITORINFO info = { 0 }; info.cbSize = sizeof info;
+  if (GetMonitorInfoW(m, &info) && !(info.dwFlags & MONITORINFOF_PRIMARY)) { *(RECT *)p = *r; return FALSE; }
+  return TRUE;
+}
+
+static void openPage(int tv) {
+  struct search s = { tv, NULL }; EnumWindows(isOurWindow, (LPARAM)&s);
+  if (s.found) { if (IsIconic(s.found)) ShowWindow(s.found, SW_RESTORE); SetForegroundWindow(s.found); return; }
+
+  wchar_t url[128], exe[MAX_PATH], local[MAX_PATH], profile[MAX_PATH + 40], command[MAX_PATH * 3 + 400], place[120] = L"";
+  swprintf(url, 128, L"http://localhost:%ls%ls", webPort, tv ? L"/display?app=1" : L"/?app=1");
+  if (findBrowser(exe) && SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_LOCAL_APPDATA, NULL, 0, local))) {
+    // its own profile: independent of the person's browser, and the TV may speak without a click
+    swprintf(profile, MAX_PATH + 40, L"%ls\\SmashBoard", local); CreateDirectoryW(profile, NULL);
+    wcscat(profile, tv ? L"\\tv" : L"\\board"); CreateDirectoryW(profile, NULL);
+    if (tv) {
+      RECT r = { 0 }; EnumDisplayMonitors(NULL, NULL, secondMonitor, (LPARAM)&r);
+      if (r.right > r.left) swprintf(place, 120, L" --window-position=%ld,%ld --window-size=%ld,%ld", r.left, r.top, r.right - r.left, r.bottom - r.top);
+      wcscat(place, L" --start-fullscreen");
+    } else wcscpy(place, L" --start-maximized");
+    swprintf(command, MAX_PATH * 3 + 400, L"\"%ls\" --app=%ls --user-data-dir=\"%ls\" --no-first-run --no-default-browser-check --disable-sync --autoplay-policy=no-user-gesture-required%ls", exe, url, profile, place);
+    STARTUPINFOW si = { 0 }; si.cb = sizeof si; PROCESS_INFORMATION pi = { 0 };
+    if (CreateProcessW(exe, command, NULL, NULL, FALSE, 0, NULL, profile, &si, &pi)) { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); return; }   // started in its own folder, so it never blocks an update
+  }
   ShellExecuteW(NULL, L"open", url, NULL, NULL, SW_SHOWNORMAL);
 }
 
@@ -76,14 +119,13 @@ static DWORD WINAPI keepRunning(void *unused) {
 }
 
 // waits until the page answers, so the browser never opens on an error page
-static DWORD WINAPI openWhenReady(void *unused) {
-  (void)unused;
+static DWORD WINAPI openWhenReady(void *tv) {
   WSADATA wsa; if (WSAStartup(MAKEWORD(2, 2), &wsa)) return 0;
   struct sockaddr_in to = { 0 }; to.sin_family = AF_INET; to.sin_port = htons((u_short)_wtoi(webPort)); to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
   for (int i = 0; i < 60; i++) {
     SOCKET s = socket(AF_INET, SOCK_STREAM, 0);
     int ok = connect(s, (struct sockaddr *)&to, sizeof to) == 0; closesocket(s);
-    if (ok) { openPage(L"/"); break; }
+    if (ok) { openPage(tv != NULL); break; }
     Sleep(500);
   }
   WSACleanup(); return 0;
@@ -93,7 +135,7 @@ static void showMenu(void) {
   POINT p; GetCursorPos(&p);
   HMENU m = CreatePopupMenu();
   AppendMenuW(m, MF_STRING, ID_OPEN, L"Open kitchen board");
-  AppendMenuW(m, MF_STRING, ID_TV, L"Open customer TV page");
+  AppendMenuW(m, MF_STRING, ID_TV, L"Open customer TV");
   AppendMenuW(m, MF_STRING, ID_LOG, L"Show log");
   AppendMenuW(m, MF_SEPARATOR, 0, NULL);
   AppendMenuW(m, MF_STRING, ID_EXIT, L"Exit");
@@ -108,12 +150,12 @@ static LRESULT CALLBACK onMessage(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
   if (msg == taskbarCreated && msg) { addTray(); return 0; }   // Explorer restarted: put the icon back
   switch (msg) {
     case WM_TRAY:
-      if (lp == WM_LBUTTONDBLCLK) openPage(L"/"); else if (lp == WM_RBUTTONUP || lp == WM_LBUTTONUP) showMenu();
+      if (lp == WM_LBUTTONDBLCLK) openPage(0); else if (lp == WM_RBUTTONUP || lp == WM_LBUTTONUP) showMenu();
       return 0;
     case WM_COMMAND:
       switch (LOWORD(wp)) {
-        case ID_OPEN: openPage(L"/"); break;
-        case ID_TV: openPage(L"/display"); break;
+        case ID_OPEN: openPage(0); break;
+        case ID_TV: openPage(1); break;
         case ID_LOG: ShellExecuteW(NULL, L"open", L"notepad.exe", logFile, NULL, SW_SHOWNORMAL); break;
         case ID_EXIT:
           if (MessageBoxW(w, L"New orders will stop arriving on the kitchen screen and the TV.\n\nStop Smash Board?", L"Smash Board", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_TOPMOST) == IDYES) DestroyWindow(w);
@@ -130,7 +172,7 @@ static void setDefaultEnv(const wchar_t *name, const wchar_t *value) {
 
 int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR args, int show) {
   (void)prev; (void)show;
-  int atLogin = strstr(args, "/startup") != NULL;
+  int atLogin = strstr(args, "/startup") != NULL, tv = strstr(args, "/tv") != NULL;
   wchar_t programData[MAX_PATH];
   GetModuleFileNameW(NULL, dir, MAX_PATH); *wcsrchr(dir, L'\\') = 0;
   SHGetFolderPathW(NULL, CSIDL_COMMON_APPDATA, NULL, 0, programData);
@@ -141,7 +183,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR args, int show) {
   swprintf(logFile, MAX_PATH + 32, L"%ls\\smashboard.log", dataDir);
 
   CreateMutexW(NULL, FALSE, L"Global\\SmashBoardLauncher");
-  if (GetLastError() == ERROR_ALREADY_EXISTS || GetLastError() == ERROR_ACCESS_DENIED) { if (!atLogin) openPage(L"/"); return 0; }
+  if (GetLastError() == ERROR_ALREADY_EXISTS || GetLastError() == ERROR_ACCESS_DENIED) { if (!atLogin) openPage(tv); return 0; }
 
   job = CreateJobObjectW(NULL, NULL);
   JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit = { 0 };
@@ -158,7 +200,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR args, int show) {
   addTray();
 
   HANDLE worker = CreateThread(NULL, 0, keepRunning, NULL, 0, NULL);
-  if (!atLogin) CloseHandle(CreateThread(NULL, 0, openWhenReady, NULL, 0, NULL));
+  if (!atLogin) CloseHandle(CreateThread(NULL, 0, openWhenReady, tv ? (void *)1 : NULL, 0, NULL));
   MSG msg; while (GetMessageW(&msg, NULL, 0, 0) > 0) { TranslateMessage(&msg); DispatchMessageW(&msg); }
   SetEvent(quitEvent); WaitForSingleObject(worker, 5000);
   return 0;
