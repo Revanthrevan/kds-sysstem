@@ -38,6 +38,7 @@ adb shell settings put global window_animation_scale 0; adb shell settings put s
 echo "info  Android $(adb shell getprop ro.build.version.release), page engine $(adb shell dumpsys webviewupdate | grep -i 'current webview package' | head -1)"
 until_ok 'the app installs' 90 adb install -r "$root/public/SmashBoard.apk"
 
+[ "$kind" = tv ] || sleep 60            # a new tablet sets up Google Play services first and restarts them once
 if [ "$kind" = tv ]; then role=tv; else role=board; fi
 start_pc
 open_app
@@ -55,6 +56,13 @@ adb shell input keyevent BACK; until_ok 'Back opens the menu' 20 sees 'Search fo
 
 stop_pc; sleep 25; start_pc
 until_ok 'comes back after the main PC restarts' 60 connected $role
+
+if [ "$(adb shell id -u | tr -d '\r')" = 0 ]; then
+  # Google Play services restart when they update themselves. Android then closes every app that is using their fonts at that moment.
+  sleep 45; before=$(adb shell pidof $app | tr -d '\r'); adb shell 'pkill -9 -f com.google.android.gms' || true; sleep 15
+  adb logcat -d | grep -E "Killing .*$app" | tail -3 | sed 's/^/info  /' || true
+  [ -n "$before" ] && [ "$(adb shell pidof $app | tr -d '\r')" = "$before" ] && on_top && connected $role && echo 'ok    stays open when Google Play services restart' || fail 'stays open when Google Play services restart'
+fi
 
 adb shell am force-stop $app; stop_pc; open_app
 until_ok 'says so when the main PC is off' 40 sees 'The main PC does not answer'; shot 5-off
