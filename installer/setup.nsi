@@ -1,5 +1,7 @@
 ; SmashBoard-Setup.exe. Build with installer/build.sh.
 ; Silent use: SmashBoard-Setup.exe /S /PIN=123456 [/PRINTER=SmashKDS] [/OLD=C:\old-smash-board]
+; Second POS (only a printer that sends its KOTs to the main PC): SmashBoard-Setup.exe /S /MAIN=192.168.0.10 [/PRINTER=SmashKDS]
+; Exit codes: 2 Windows too old, 3 settings, 4 ports in use, 5 old data, 6 database, 7 main PC not found, 8 printer
 Unicode true
 !include MUI2.nsh
 !include x64.nsh
@@ -34,6 +36,15 @@ Var HasData
 Var hPrinter
 Var hPin
 Var hOld
+Var Main          ; address of the main PC, or empty when this is the main PC
+Var hMain
+Var hModeMain
+Var hModeSecond
+Var hMain1        ; the boxes shown only for the main PC ...
+Var hMain2
+Var hMain3
+Var hSecond1      ; ... and only for a second POS
+Var hSecond2
 
 !define MUI_ICON "smashboard.ico"
 !define MUI_UNICON "smashboard.ico"
@@ -43,7 +54,7 @@ Page custom settingsShow settingsLeave
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TITLE "Smash Board is installed"
 !define MUI_FINISHPAGE_TEXT_LARGE
-!define MUI_FINISHPAGE_TEXT "Last step, in Petpooja:$\r$\n$\r$\n1.  Close Petpooja and open it again.$\r$\n2.  Choose the printer $Printer for KOT, not Bill.$\r$\n3.  Keep your paper printer as well.$\r$\n4.  Send one test KOT."
+!define MUI_FINISHPAGE_TEXT "Last step, in Petpooja on this PC:$\r$\n$\r$\n1.  Close Petpooja and open it again.$\r$\n2.  Choose the printer $Printer for KOT, not Bill.$\r$\n3.  Untick $\"Print without printer driver$\".$\r$\n4.  Keep your paper printer. Send one test KOT."
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_TEXT "Open the kitchen board"
 !define MUI_FINISHPAGE_RUN_FUNCTION openBoard
@@ -66,6 +77,9 @@ Function .onInit
   ${If} ${FileExists} "$DataDir\smash.db"
     StrCpy $HasData 1
   ${EndIf}
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\check-main.ps1" "check-main.ps1"
+  ReadRegStr $Main HKLM "${REG}" "Main"
   ReadRegStr $Printer HKLM "${REG}" "Printer"
   ${If} $Printer == ""
     StrCpy $Printer "SmashKDS"
@@ -86,11 +100,23 @@ Function .onInit
   ${IfNot} ${Errors}
     StrCpy $OldDir $1
   ${EndIf}
+  ClearErrors
+  ${GetOptions} $0 "/MAIN=" $1               ; "/MAIN=" with nothing after it makes this the main PC again
+  ${IfNot} ${Errors}
+    StrCpy $Main $1
+  ${EndIf}
   ${If} ${Silent}
     Call checkSettings
     ${If} $0 != ""
       SetErrorLevel 3
       Quit
+    ${EndIf}
+    ${If} $Main != ""
+      Call checkMain
+      ${If} $0 != ""
+        SetErrorLevel 7
+        Quit
+      ${EndIf}
     ${EndIf}
   ${EndIf}
 FunctionEnd
@@ -117,6 +143,27 @@ Function checkSettings
     ${EndIf}
     IntOp $2 $2 + 1
   ${LoopUntil} $2 >= $1
+  ${If} $Main != ""                          ; letters, digits, dots and hyphens: it becomes part of a command
+    StrCpy $2 0
+    StrLen $1 $Main
+    ${Do}
+      StrCpy $3 $Main 1 $2
+      StrCpy $4 0
+      ${Do}
+        StrCpy $5 "0123456789.-abcdefghijklmnopqrstuvwxyz" 1 $4
+        ${If} $3 == $5
+          ${ExitDo}
+        ${EndIf}
+        IntOp $4 $4 + 1
+      ${LoopUntil} $4 > 37
+      ${If} $4 > 37
+        StrCpy $0 "The main PC's address looks like 192.168.0.10. Smash Board on the main PC shows it in Settings > Screens & Connection."
+        Return
+      ${EndIf}
+      IntOp $2 $2 + 1
+    ${LoopUntil} $2 >= $1
+    Return                                   ; a second POS has no data and no PIN of its own
+  ${EndIf}
   ${If} $HasData == 1
     Return                                   ; an update keeps its data and PIN
   ${EndIf}
@@ -150,34 +197,94 @@ Function checkSettings
   ${LoopUntil} $2 >= $1
 FunctionEnd
 
+; $0 = why the main PC cannot be used, or empty
+Function checkMain
+  nsExec::Exec '${PS} -File "$PLUGINSDIR\check-main.ps1" -Address "$Main"'
+  Pop $1
+  StrCpy $0 ""
+  ${If} $1 == 2
+    StrCpy $0 "$Main is this same PC. Enter the address of the other PC, where Smash Board runs."
+  ${ElseIf} $1 != 0
+    StrCpy $0 "No Smash Board was found at $Main.$\r$\n$\r$\n1.  Is the main PC on, with Smash Board running?$\r$\n2.  Are both PCs on the same network?$\r$\n3.  Is the address right? The main PC shows it in Settings > Screens && Connection.$\r$\n$\r$\nNothing was changed on this PC."
+  ${EndIf}
+FunctionEnd
+
 Function settingsShow
-  !insertmacro MUI_HEADER_TEXT "Set up Smash Board" "Install this on the cash counter PC, where Petpooja runs."
+  !insertmacro MUI_HEADER_TEXT "Set up Smash Board" "Install this on every PC where Petpooja prints KOTs."
   GetDlgItem $0 $HWNDPARENT 1                ; this page starts the installation, so its button must say so
   SendMessage $0 ${WM_SETTEXT} 0 "STR:$(^InstallBtn)"
   nsDialogs::Create 1018
   Pop $0
-  ${NSD_CreateLabel} 0 0 100% 10u "Printer name (you will choose this name in Petpooja for KOT)"
+  ${NSD_CreateRadioButton} 0 0 100% 11u "Main PC: runs the kitchen board (only one PC)"
+  Pop $hModeMain
+  ${NSD_CreateRadioButton} 0 13u 100% 11u "Second POS: send KOTs to the main PC"
+  Pop $hModeSecond
+  ${NSD_OnClick} $hModeMain modeChanged
+  ${NSD_OnClick} $hModeSecond modeChanged
+
+  ${NSD_CreateLabel} 0 31u 100% 10u "Printer name (you will choose this name in Petpooja for KOT)"
   Pop $0
-  ${NSD_CreateText} 0 12u 60% 13u $Printer
+  ${NSD_CreateText} 0 42u 60% 13u $Printer
   Pop $hPrinter
+
+  ${NSD_CreateLabel} 0 63u 100% 10u "Address of the main PC, for example 192.168.0.10"
+  Pop $hSecond1
+  ${NSD_CreateText} 0 74u 45% 13u $Main
+  Pop $hMain
+  ${NSD_CreateLabel} 0 92u 100% 36u "The main PC shows it in Settings > Screens && Connection. Both PCs must be on the same network. If Smash Board already runs on this PC it is turned off here, and its old orders are kept."
+  Pop $hSecond2
+
   ${If} $HasData == 1
-    ${NSD_CreateLabel} 0 40u 100% 20u "Smash Board is already on this PC. Your orders, menu and Admin PIN are kept."
-    Pop $0
+    ${NSD_CreateLabel} 0 63u 100% 20u "This PC already has Smash Board data. Your orders, menu and Admin PIN are kept."
+    Pop $hMain1
   ${Else}
-    ${NSD_CreateLabel} 0 36u 100% 10u "Choose an Admin PIN (4 to 8 digits). You need it to open Settings."
-    Pop $0
-    ${NSD_CreateNumber} 0 48u 30% 13u $Pin
+    ${NSD_CreateLabel} 0 63u 100% 10u "Choose an Admin PIN (4 to 8 digits). You need it to open Settings."
+    Pop $hMain1
+    ${NSD_CreateNumber} 0 74u 30% 13u $Pin
     Pop $hPin
     ${NSD_SetTextLimit} $hPin 8
-    ${NSD_CreateLabel} 0 74u 100% 18u "Used Smash Board before with start.bat? Choose that folder to bring over its orders, menu and PIN. Otherwise leave this empty."
-    Pop $0
-    ${NSD_CreateText} 0 94u 78% 13u $OldDir
+    ${NSD_CreateLabel} 0 94u 100% 18u "Used Smash Board before with start.bat? Choose that folder to bring over its orders, menu and PIN. Otherwise leave this empty."
+    Pop $hMain2
+    ${NSD_CreateText} 0 114u 78% 13u $OldDir
     Pop $hOld
-    ${NSD_CreateBrowseButton} 80% 93u 20% 15u "Browse..."
-    Pop $0
-    ${NSD_OnClick} $0 browseOld
+    ${NSD_CreateBrowseButton} 80% 113u 20% 15u "Browse..."
+    Pop $hMain3
+    ${NSD_OnClick} $hMain3 browseOld
   ${EndIf}
+  ${If} $Main == ""
+    ${NSD_Check} $hModeMain
+  ${Else}
+    ${NSD_Check} $hModeSecond
+  ${EndIf}
+  Call showMode
   nsDialogs::Show
+FunctionEnd
+
+Function modeChanged
+  Pop $0
+  Call showMode
+FunctionEnd
+
+; only the boxes that belong to the chosen kind of PC
+Function showMode
+  ${NSD_GetState} $hModeSecond $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $1 ${SW_HIDE}
+    StrCpy $2 ${SW_SHOW}
+  ${Else}
+    StrCpy $1 ${SW_SHOW}
+    StrCpy $2 ${SW_HIDE}
+  ${EndIf}
+  ShowWindow $hMain1 $1
+  ${If} $HasData != 1
+    ShowWindow $hPin $1
+    ShowWindow $hMain2 $1
+    ShowWindow $hOld $1
+    ShowWindow $hMain3 $1
+  ${EndIf}
+  ShowWindow $hSecond1 $2
+  ShowWindow $hMain $2
+  ShowWindow $hSecond2 $2
 FunctionEnd
 
 Function browseOld
@@ -195,7 +302,20 @@ Function settingsLeave
     ${NSD_GetText} $hPin $Pin
     ${NSD_GetText} $hOld $OldDir
   ${EndIf}
+  StrCpy $Main ""
+  ${NSD_GetState} $hModeSecond $1
+  ${If} $1 == ${BST_CHECKED}
+    ${NSD_GetText} $hMain $Main
+    ${If} $Main == ""
+      MessageBox MB_ICONEXCLAMATION "Enter the address of the main PC."
+      Abort
+    ${EndIf}
+  ${EndIf}
   Call checkSettings
+  ${If} $0 == ""
+  ${AndIf} $Main != ""
+    Call checkMain
+  ${EndIf}
   ${If} $0 != ""
     MessageBox MB_ICONEXCLAMATION "$0"
     Abort
@@ -204,6 +324,10 @@ FunctionEnd
 
 ; the installer runs as administrator, the program must run as the normal user (default printer, voice): Explorer starts it for us
 Function openBoard
+  ${If} $Main != ""
+    Exec '"$WINDIR\explorer.exe" "http://$Main:3100/"'
+    Return
+  ${EndIf}
   Exec '"$WINDIR\explorer.exe" "$INSTDIR\SmashBoard.exe"'
 FunctionEnd
 
@@ -213,12 +337,49 @@ FunctionEnd
   Sleep 1500
 !macroend
 
-Section "Install"
-  SetRegView 64
-  SetShellVarContext all
-  !insertmacro stopProgram
+!macro removeProgram                          ; only what the installer put here
+  RMDir /r "$INSTDIR\src"
+  RMDir /r "$INSTDIR\public"
+  RMDir /r "$INSTDIR\installer"
+  Delete "$INSTDIR\*.js"
+  Delete "$INSTDIR\*.bat"
+  Delete "$INSTDIR\*.ps1"
+  Delete "$INSTDIR\package.json"
+  Delete "$INSTDIR\README.md"
+  Delete "$INSTDIR\NODE-LICENSE.txt"
+  Delete "$INSTDIR\node.exe"
+  Delete "$INSTDIR\SmashBoard.exe"
+  Delete "$INSTDIR\start.lnk"
+  nsExec::Exec 'netsh advfirewall firewall delete rule name="Smash Board"'
+  Pop $0
+  DeleteRegValue HKLM "${RUNKEY}" "SmashBoard"
+  Delete "$DESKTOP\Smash Board.lnk"
+  Delete "$DESKTOP\Smash Board.url"
+  RMDir /r "$SMPROGRAMS\Smash Board"
+!macroend
 
-  InitPluginsDir
+; A second POS: no board of its own, only the printer that sends KOTs to the main PC. Its old orders stay in $DataDir.
+Function installSecond
+  DetailPrint "Turning off Smash Board on this PC..."
+  !insertmacro removeProgram
+  SetOutPath "$INSTDIR"
+  File "${STAGE}\setup-printer.ps1"
+  File "${STAGE}\setup-printer.bat"
+  File "${STAGE}\check-connection.bat"
+  DetailPrint "Adding the printer $Printer, which sends to $Main..."
+  nsExec::ExecToLog '${PS} -File "$INSTDIR\setup-printer.ps1" -Name "$Printer" -Address "$Main" -NoTest'
+  Pop $0
+  ${If} $0 != 0
+    MessageBox MB_ICONSTOP "The printer $Printer could not be added. Press Show details and send a photo of it." /SD IDOK
+    SetErrorLevel 8
+    Abort "The printer could not be added"
+  ${EndIf}
+  WriteRegStr HKLM "${REG}" "Main" "$Main"
+  CreateDirectory "$SMPROGRAMS\Smash Board"
+  WriteINIStr "$DESKTOP\Smash Board.url" "InternetShortcut" "URL" "http://$Main:3100/"
+FunctionEnd
+
+Function installMain
   File "/oname=$PLUGINSDIR\check-ports.ps1" "check-ports.ps1"
   checkPorts:
   nsExec::ExecToStack '${PS} -File "$PLUGINSDIR\check-ports.ps1"'
@@ -235,7 +396,6 @@ Section "Install"
   RMDir /r "$INSTDIR\public"
   SetOutPath "$INSTDIR"
   File /r "${STAGE}\*.*"
-  WriteUninstaller "$INSTDIR\Uninstall.exe"
 
   ; every Windows user on this PC may run the program, so all of them must be able to write its data
   CreateDirectory "$DataDir"
@@ -270,33 +430,49 @@ Section "Install"
   Pop $0
 
   DetailPrint "Adding the printer $Printer..."
-  nsExec::ExecToLog '${PS} -File "$INSTDIR\setup-printer.ps1" -Name "$Printer" -NoTest'
+  nsExec::ExecToLog '${PS} -File "$INSTDIR\setup-printer.ps1" -Name "$Printer" -Address 127.0.0.1 -NoTest'
   Pop $0
   ${If} $0 != 0
     MessageBox MB_ICONEXCLAMATION "Smash Board is installed, but the printer $Printer could not be added. Press Show details to see why, then try Set up KOT printer in the Start menu." /SD IDOK
   ${EndIf}
-  WriteRegStr HKLM "${REG}" "Printer" "$Printer"
+  DeleteRegValue HKLM "${REG}" "Main"
 
   WriteRegStr HKLM "${RUNKEY}" "SmashBoard" '"$INSTDIR\SmashBoard.exe" /startup'
   CreateDirectory "$SMPROGRAMS\Smash Board"
   CreateShortcut "$SMPROGRAMS\Smash Board\Smash Board.lnk" "$INSTDIR\SmashBoard.exe"
+  CreateShortcut "$SMPROGRAMS\Smash Board\Reset Admin PIN.lnk" "$INSTDIR\reset-pin.bat"
+  Delete "$DESKTOP\Smash Board.url"
+  CreateShortcut "$DESKTOP\Smash Board.lnk" "$INSTDIR\SmashBoard.exe"
+FunctionEnd
+
+Section "Install"
+  SetRegView 64
+  SetShellVarContext all
+  !insertmacro stopProgram
+  ${If} $Main != ""
+    Call installSecond
+  ${Else}
+    Call installMain
+  ${EndIf}
+  WriteUninstaller "$INSTDIR\Uninstall.exe"
+  WriteRegStr HKLM "${REG}" "Printer" "$Printer"
   CreateShortcut "$SMPROGRAMS\Smash Board\Set up KOT printer.lnk" "$INSTDIR\setup-printer.bat"
   CreateShortcut "$SMPROGRAMS\Smash Board\Check connection.lnk" "$INSTDIR\check-connection.bat"
-  CreateShortcut "$SMPROGRAMS\Smash Board\Reset Admin PIN.lnk" "$INSTDIR\reset-pin.bat"
   CreateShortcut "$SMPROGRAMS\Smash Board\Uninstall Smash Board.lnk" "$INSTDIR\Uninstall.exe"
-  CreateShortcut "$DESKTOP\Smash Board.lnk" "$INSTDIR\SmashBoard.exe"
 
   WriteRegStr HKLM "${UNINST}" "DisplayName" "${NAME}"
   WriteRegStr HKLM "${UNINST}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKLM "${UNINST}" "DisplayIcon" "$INSTDIR\SmashBoard.exe"
+  WriteRegStr HKLM "${UNINST}" "DisplayIcon" "$INSTDIR\Uninstall.exe"
   WriteRegStr HKLM "${UNINST}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegDWORD HKLM "${UNINST}" "NoModify" 1
   WriteRegDWORD HKLM "${UNINST}" "NoRepair" 1
 
   ; start now, as the normal user and without opening the browser
-  CreateShortcut "$INSTDIR\start.lnk" "$INSTDIR\SmashBoard.exe" "/startup"
-  Exec '"$WINDIR\explorer.exe" "$INSTDIR\start.lnk"'
-  Sleep 3000
+  ${If} $Main == ""
+    CreateShortcut "$INSTDIR\start.lnk" "$INSTDIR\SmashBoard.exe" "/startup"
+    Exec '"$WINDIR\explorer.exe" "$INSTDIR\start.lnk"'
+    Sleep 3000
+  ${EndIf}
 SectionEnd
 
 Function un.onInit
@@ -311,26 +487,9 @@ Section "Uninstall"
     nsExec::ExecToLog '${PS} -File "$INSTDIR\setup-printer.ps1" -Name "$Printer" -Remove'
     Pop $0
   ${EndIf}
-  nsExec::Exec 'netsh advfirewall firewall delete rule name="Smash Board"'
-  Pop $0
-  DeleteRegValue HKLM "${RUNKEY}" "SmashBoard"
+  !insertmacro removeProgram
   DeleteRegKey HKLM "${UNINST}"
   DeleteRegKey HKLM "${REG}"
-  Delete "$DESKTOP\Smash Board.lnk"
-  RMDir /r "$SMPROGRAMS\Smash Board"
-  ; only what the installer put here
-  RMDir /r "$INSTDIR\src"
-  RMDir /r "$INSTDIR\public"
-  RMDir /r "$INSTDIR\installer"
-  Delete "$INSTDIR\*.js"
-  Delete "$INSTDIR\*.bat"
-  Delete "$INSTDIR\*.ps1"
-  Delete "$INSTDIR\package.json"
-  Delete "$INSTDIR\README.md"
-  Delete "$INSTDIR\NODE-LICENSE.txt"
-  Delete "$INSTDIR\node.exe"
-  Delete "$INSTDIR\SmashBoard.exe"
-  Delete "$INSTDIR\start.lnk"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
   DetailPrint "Your orders and menu are kept in $APPDATA\SmashBoard"

@@ -64,4 +64,36 @@ Copy-Item "$data\smash.db*" "$env:TEMP\old smash\data"; Remove-Item $data -Recur
 Check 'brings over an old folder' ((Install "/S /OLD=$env:TEMP\old smash") -eq 0)
 if (-not (Until 15 { Up })) { Start-Process "$app\SmashBoard.exe" '/startup' }
 Check 'the old orders and PIN work' (Until 30 { $t = (Invoke-RestMethod "$base/api/login" -Method Post -ContentType 'application/json' -Body '{"name":"Admin","pin":"246810"}').token; (Invoke-RestMethod "$base/api/screens" -Headers @{ Authorization = "Bearer $t" }).kots_today -ge 1 })
+
+# second POS: the main PC is played by a copy of the program on 127.0.0.2 (this machine has no second PC)
+Check 'a second POS is refused when no Smash Board answers there' ((Install '/S /MAIN=192.0.2.1') -eq 7)
+Check 'a second POS is refused when the address is this same PC' ((Install "/S /MAIN=$env:COMPUTERNAME") -eq 7)
+Check 'a bad address is refused' ((Install '/S /MAIN=1.2.3.4;calc') -eq 3)
+Check 'a refused change leaves the board running' (Up)
+Copy-Item $app "$env:TEMP\main pc" -Recurse
+Stop-Process -Name SmashBoard -Force; Start-Sleep 2
+$env:DATA_DIR = "$env:TEMP\main data"; $env:HTTP_PORT = '3100'; $env:NEW_PIN = '975310'
+& "$env:TEMP\main pc\node.exe" --no-warnings "$env:TEMP\main pc\installer\first-run.js" | Out-Host
+$mainPc = Start-Process "$env:TEMP\main pc\node.exe" -ArgumentList '--no-warnings', 'server.js' -WorkingDirectory "$env:TEMP\main pc" -PassThru -WindowStyle Hidden
+$env:DATA_DIR = $env:HTTP_PORT = $env:NEW_PIN = $null
+Check 'the main PC runs' (Until 20 { Up })
+Check 'installs as a second POS' ((Install '/S /MAIN=127.0.0.2 /PRINTER=SmashKDS') -eq 0)
+Check 'its own board is gone and does not start with Windows' (-not (Test-Path "$app\node.exe") -and -not (Get-Process SmashBoard -ErrorAction SilentlyContinue) -and -not (Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run').SmashBoard)
+Check 'its old orders are kept' (Test-Path "$data\smash.db")
+$port = Get-PrinterPort -Name (Get-Printer -Name 'SmashKDS').PortName
+Check 'its printer sends to the main PC, SNMP off' ($port.PrinterHostAddress -eq '127.0.0.2' -and $port.PortNumber -eq 9100 -and -not $port.SNMPEnabled)
+$check = RunCheck 45 { "Counter No.1`r`nKOT - 88`r`nDine In`r`nItem`r`nSpecial`r`nNote`r`nQty.`r`nRava Dosa`r`n[Note] Less spicy`r`n3" | Out-Printer -Name 'SmashKDS' }
+Check 'connection check: the KOT of a second POS arrives on the main PC' ($check -match 'RESULT: The KOT arrives on the main PC')
+$item = (Invoke-RestMethod "$base/api/production").unmapped
+Check 'the main board shows the KOT of the second POS' ($item.raw_name -eq 'Rava Dosa' -and $item.qty -eq 3)
+$setupLog = (& powershell -NoProfile -ExecutionPolicy Bypass -File "$app\setup-printer.ps1") -join "`n"
+Check 'Set up KOT printer keeps the second POS pointed at the main PC' ((Get-Printer -Name 'SmashKDS').PortName -eq 'SmashBoard_127.0.0.2_9100' -and $setupLog -match 'A test print was sent')
+Stop-Process -Id $mainPc.Id -Force; Start-Sleep 2
+Check 'connection check: names the main PC when it is off' ((RunCheck 5) -match 'RESULT: The main PC \(127.0.0.2\) does not answer')
+Check 'becomes the main PC again' ((Install '/S /MAIN=') -eq 0)
+if (-not (Until 15 { Up })) { Start-Process "$app\SmashBoard.exe" '/startup' }
+Check 'its own orders and PIN are back' (Until 30 { $t = (Invoke-RestMethod "$base/api/login" -Method Post -ContentType 'application/json' -Body '{"name":"Admin","pin":"246810"}').token; (Invoke-RestMethod "$base/api/screens" -Headers @{ Authorization = "Bearer $t" }).kots_today -ge 1 })
+Check 'its printer sends to this PC again' ((Get-PrinterPort -Name (Get-Printer -Name 'SmashKDS').PortName).PrinterHostAddress -eq '127.0.0.1')
+Start-Process "$app\Uninstall.exe" -ArgumentList '/S' -Wait
+Check 'uninstall leaves no printer or port behind' (Until 40 { -not (Get-Printer -Name 'SmashKDS' -ErrorAction SilentlyContinue) -and -not (Get-PrinterPort -Name 'SmashBoard_*' -ErrorAction SilentlyContinue) })
 Write-Host 'All installer checks passed.'

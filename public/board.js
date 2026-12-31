@@ -23,7 +23,12 @@ function build(o) {
   if (o.type) sub.append(h('span', 'chip dim', o.type));
   const prog = h('span', 'chip dim', '');
   const elapsed = h('time', 'elapsed', '0:00');
-  head.append(whoEl, elapsed);
+  const more = h('button', 'more', '•••'); more.type = 'button'; more.setAttribute('aria-label', `More for ${who(o)}`);
+  more.addEventListener('click', () => orderMenu(o.id));
+  const side = h('div', 'side-r'); side.append(elapsed, more); head.append(whoEl, side);
+  const held = h('div', 'heldbar'); held.hidden = true;
+  const now = h('button', 'btn', 'Cook now'); now.type = 'button'; now.addEventListener('click', () => orderAction(o.id, 'resume', `${who(o)} is back in the queue`));
+  held.append(h('span', null, 'Customer asked to wait'), now);
 
   const ul = h('ul', 'lines'), rowsEl = [];
   if (o.image) {
@@ -56,8 +61,8 @@ function build(o) {
   ann.addEventListener('click', () => announceOnTv(o.id));
   const auto = h('div', 'auto'); auto.hidden = true;
   btn.addEventListener('click', () => { const t = tickets.get(o.id); if (!t) return; (!t.data.items.length || t.allReady) ? dispatch(o.id) : markAll(o.id); });
-  el.append(bar, head, ul, auto, ann, btn);
-  const t = { data: o, el, age, elapsed, prog, btn, ann, auto, rowsEl, busy: false, allReady: false, readyAt: null };
+  el.append(bar, head, held, ul, auto, ann, btn);
+  const t = { data: o, el, age, elapsed, prog, btn, ann, auto, held, rowsEl, busy: false, allReady: false, readyAt: null };
   tickets.set(o.id, t);
   paint(t);
   return el;
@@ -66,6 +71,7 @@ function build(o) {
 // reflect each item's ready state on the switches, the progress chip and the main button
 function paint(t) {
   const items = t.data.items || [];
+  t.held.hidden = !t.data.held; t.el.classList.toggle('held', !!t.data.held);
   t.rowsEl.forEach((r, i) => {
     const on = !!items[i].ready;
     r.li.classList.toggle('on', on);
@@ -94,6 +100,21 @@ setInterval(() => { for (const t of tickets.values()) tickAuto(t); }, 1000);
 function announceOnTv(id) {
   fetch(`/announce?id=${id}`, { method: 'POST' }).then(r => { if (!r.ok) throw new Error(); showToast('Announced on the TV', null); })
     .catch(() => showToast('Could not announce: no connection to the kitchen PC', null));
+}
+
+// what the customer asked for: wait, or cancel. Both can be taken back (Cook now on the card, Recall in Past orders).
+async function orderAction(id, action, text) {
+  try { await SB.api('POST', `/api/orders/${id}/${action}`, {}); SB.toast(text); } catch (e) { SB.toast(e.message); }
+}
+function orderMenu(id) {
+  const t = tickets.get(id); if (!t) return; const name = who(t.data);
+  const m = SB.modal({ title: name, actions: [{ label: 'Close', close: true }], build: body => {
+    const opt = (cls, label, help, fn) => { const b = h('button', 'btn wide ' + cls); b.type = 'button'; b.append(h('strong', null, label), h('span', 'muted', help)); b.addEventListener('click', () => { m.close(); fn(); }); body.append(b); };
+    if (!t.allReady && !t.data.held) opt('', 'Customer will wait', 'Do not cook it now', () => orderAction(id, 'later', `${name} is on hold`));
+    if (t.data.held) opt('', 'Cook now', 'Back into the queue', () => orderAction(id, 'resume', `${name} is back in the queue`));
+    opt('danger', 'Cancel order', 'Leaves the board and the TV', async () => {
+      if (await SB.confirm({ title: `Cancel ${name}?`, message: 'You can bring it back from Past orders.', ok: 'Cancel order', danger: true })) orderAction(id, 'cancel', `${name} cancelled`); });
+  } });
 }
 
 function toggleItem(id, i) {
@@ -248,6 +269,7 @@ function open() {
     const { id, i, ready } = JSON.parse(e.data), t = tickets.get(id);
     if (t && t.data.items[i]) { t.data.items[i].ready = ready; paint(t); }
   }));
+  es.addEventListener('held', seen(e => { const { id, held } = JSON.parse(e.data), t = tickets.get(id); if (t) { t.data.held = held; paint(t); } }));
   es.addEventListener('refresh', seen(e => { scheduleProd(); loadAuto(); try { if (JSON.parse(e.data).topic === 'settings') SB.refreshState && SB.refreshState(); } catch (x) {} }));
   es.addEventListener('done', seen(e => { const { id } = JSON.parse(e.data); if (!pending.has(id)) removeOrder(id); }));
 }
@@ -264,232 +286,118 @@ open();
 loadAuto();
 refresh();
 
-/* ---------- production column: waiting dosas, tawa batches, print production slip ---------- */
-let prod = null, prodTimer = 0;
+/* ---------- cook panel: what to cook next, and what is on each tawa ---------- */
+let prod = null, prodTimer = 0, drawn = '', holdDraw = false;
 function scheduleProd() { clearTimeout(prodTimer); prodTimer = setTimeout(loadProd, 120); }
 async function loadProd() {
   try { prod = await SB.api('GET', '/api/production'); renderProd(); } catch (e) { /* the Offline banner already explains this */ }
 }
 SB.onAuth(() => renderProd());
+// new orders arrive while the cook is tapping: never swap a button out from under a finger
+$('prod').addEventListener('pointerdown', () => { holdDraw = true; });
+for (const ev of ['pointerup', 'pointercancel']) addEventListener(ev, () => { if (holdDraw) setTimeout(() => { holdDraw = false; renderProd(); }, 120); });
 
-// same colours as the customer TV: grey = not started, blue = preparing, amber = almost ready / taking long, green = ready
-const STATUS = { PLANNED: ['Not started', 'wait'], CONFIRMED: ['Not started', 'wait'], STARTED: ['Preparing', 'prep'], COMPLETED: ['Done', 'ready'] };
 const PRINT = { SENT: ['Slip sent', 'ok'], FAILED: ['Slip failed', 'bad'], UNCERTAIN: ['Slip uncertain', 'warn'], QUEUED: ['Printing…', 'info'] };
-const act = (fn) => async () => { try { await fn(); } catch (e) { if (e.message !== 'cancelled') SB.toast(e.message); } };
-
+const UNDO_MS = 5000;
 const tag = o => '#' + (o.token || o.kot_no || o.order_id || '?');
-const dismissed = new Set();      // "it does not fit" questions the cook chose to leave (the next KOT can still join)
-const orderLines = (allocs, key) => {
-  const m = new Map();
-  for (const a of allocs) { const o = m.get(a.order_id) || { order_id: a.order_id, token: a.token, kot_no: a.kot_no, lines: [] }; o.lines.push(`${a.variety_name} ${a.qty}`); m.set(a.order_id, o); }
-  return [...m.values()];
+const dosas = n => `${n} dosa${n === 1 ? '' : 's'}`;
+const cookGroups = () => prod.batches.filter(b => b.status === 'PLANNED' && !b.tawa_id && b.total > 0);
+const button = (cls, label, fn) => {
+  const b = h('button', 'btn ' + cls, label); b.type = 'button';
+  b.addEventListener('click', async () => {
+    if (b.disabled) return; b.disabled = true;                    // one tap, one action
+    try { await fn(); } catch (e) { if (e.message !== 'cancelled') SB.toast(e.message); }
+    b.disabled = false; drawn = ''; await loadProd();
+  });
+  return b;
 };
-const openBatches = () => prod.batches.filter(b => b.status === 'PLANNED' && !b.tawa_id);
+function undoToast(text, url) {
+  const el = SB.showToast(text, async () => { SB.closeToast(el); try { await SB.api('POST', url, {}); } catch (e) { SB.toast(e.message); } loadProd(); });
+  setTimeout(() => SB.closeToast(el), UNDO_MS);
+}
+
+// "Add On For Dosa:" / "Vegan - 1" / "[Note] Dry"  ->  "Add On For Dosa: Vegan - 1 · Dry"
+const cleanNote = s => (s || '').split('\n').map(l => l.replace(/^\s*\[note\]\s*/i, '').trim()).filter(Boolean).join(' · ').replace(/: · /g, ': ');
+// the same dosas added up, most first, each with its instructions and the numbers they belong to
+function dosaList(allocs) {
+  const sum = new Map();
+  for (const a of allocs) {
+    const v = sum.get(a.variety_name) || { name: a.variety_name, qty: 0, notes: new Map() }; v.qty += a.qty; sum.set(a.variety_name, v);
+    const note = cleanNote(a.note); if (!note) continue;
+    const n = v.notes.get(note.toLowerCase()) || { text: note, qty: 0, tags: new Set() }; n.qty += a.qty; n.tags.add(tag(a)); v.notes.set(note.toLowerCase(), n);
+  }
+  const ul = h('ul', 'cook-list');
+  for (const v of [...sum.values()].sort((a, b) => b.qty - a.qty)) {
+    const li = h('li'); li.append(h('span', 'cook-qty', v.qty), h('span', 'cook-name', v.name));
+    for (const n of v.notes.values()) { const p = h('span', 'cook-note'); p.append(h('b', null, `${n.qty} × ${n.text}`), h('span', 'refs', [...n.tags].join(' '))); li.append(p); }
+    ul.append(li);
+  }
+  return ul;
+}
+const minutesOn = b => { const m = Math.max(0, Math.floor((Date.now() + skew - b.started_at) / 60000)); return m ? `${m} min` : 'just now'; };
+setInterval(() => { if (prod) for (const el of document.querySelectorAll('[data-batch]')) { const b = prod.batches.find(x => x.id === +el.dataset.batch); if (b) el.textContent = minutesOn(b); } }, 5000);
+const panelHead = (title, ...right) => { const d = h('div', 'cook-head'); d.append(h('h2', null, title)); const r = h('span', 'cook-meta'); r.append(...right); d.append(r); return d; };
 
 function renderProd() {
-  const el = $('prod'); if (!el || !prod) return;
+  const el = $('prod'); if (!el || !prod || holdDraw) return;
+  const sig = JSON.stringify([prod, SB.canDo('perm:menu')]); if (sig === drawn) return; drawn = sig;
   el.textContent = '';
-  const head = h('div', 'prod-head'); head.append(h('h2', null, 'Production'));
-  const asg = h('button', 'btn primary sm', 'Assign waiting'); asg.type = 'button'; asg.disabled = !prod.pending.length;
-  asg.title = 'Put every waiting dosa into a batch';
-  asg.addEventListener('click', act(async () => { await SB.login('master'); const r = await SB.api('POST', '/api/batches/auto-assign', {}); SB.toast(r.assigned ? `${r.assigned} dosas assigned` : 'Nothing could be assigned'); await loadProd(); }));
-  head.append(asg); el.append(head);
-  if (!prod.auto_assign) el.append(h('p', 'muted small', 'New orders are not assigned by themselves (Settings > Tawa Configuration). Press Assign waiting.'));
-
-  // dosas that are in no batch yet (automatic assigning is off, or the menu does not know them)
-  const byOrder = new Map();
-  for (const v of prod.pending) for (const i of v.items) { const o = byOrder.get(i.order_id) || { order_id: i.order_id, token: i.token, kot_no: i.kot_no, lines: [], held: false }; o.lines.push(`${v.variety} ${i.remaining}`); o.held = o.held || !!i.held; byOrder.set(i.order_id, o); }
-  if (byOrder.size || prod.unmapped.length) {
-    const wait = h('div', 'card');
-    wait.append(h('strong', null, 'Waiting for a batch'));
-    for (const o of [...byOrder.values()].sort((a, b) => b.held - a.held)) {      // "customer asked later" orders stay on top
-      const r = h('div', 'orow' + (o.held ? ' held' : '')), body = h('div', 'obody'); body.append(h('span', 'otext', o.lines.join(' · ')));
-      if (o.held) body.append(h('span', 'chip warn', 'Customer asked later'));
-      const b = h('button', 'btn sm', 'Add to batch ▸'); b.type = 'button';
-      b.addEventListener('click', act(() => chooseBatch({ title: `Put ${tag(o)} in a batch`, hint: o.lines.join(' · '), exclude: null, go: async bid => { await SB.login('master'); await SB.api('POST', `/api/orders/${o.order_id}/assign`, { batch_id: bid }); SB.toast(`${tag(o)} added`); await loadProd(); } })));
-      const act_ = h('div', 'oact'); act_.append(b); r.append(h('span', 'refs', tag(o)), body, act_); wait.append(r);
-    }
-    if (prod.unmapped.length) {
-      wait.append(h('div', 'muted small', 'Not in the menu yet:'));
-      const u = h('div', 'waiting');
-      for (const x of prod.unmapped) {
-        const b = h('button', 'chip warn', `${x.raw_name} ${x.qty}  +`); b.type = 'button'; b.title = 'Add to the menu';
-        b.style.border = '0'; b.style.cursor = 'pointer'; b.style.font = 'inherit';
-        b.addEventListener('click', act(async () => { if (!SB.canDo('perm:menu')) { SB.toast('Ask the admin to add this dosa to the menu'); return; } SB.addMenuItemDialog(x.raw_name, loadProd); }));
-        u.append(b);
-      }
-      wait.append(u);
-    }
-    el.append(wait);
-  }
-
-  // the next order went to its own batch because it would take this one past the normal size: prepare now, put the dosas here, or wait
-  for (const hn of (prod.hints || [])) {
-    const key = `${hn.batch_id}:${hn.order_id}:${hn.total}`; if (dismissed.has(key)) continue;
-    const c = h('div', 'card hint'), bt = prod.batches.find(x => x.id === hn.batch_id);
-    c.append(h('strong', null, `${hn.number} has ${hn.total} of ${prod.limits.normal}`),
-      h('p', 'muted small', `#${hn.token || hn.kot_no || hn.order_id} has ${hn.qty} dosas. ` + (hn.whole ? `Add all ${hn.qty} here (${hn.total + hn.take} of ${prod.limits.max})` : `Put ${hn.take} of them here (${hn.total + hn.take} of ${prod.limits.max}), the rest starts the next batch`) + `, or prepare ${hn.number} now as it is.`));
-    const row = h('div', 'row');
-    const prep = h('button', 'btn sm primary', `Prepare ${hn.number} now`); prep.type = 'button';
-    prep.addEventListener('click', act(() => startBatch(bt, { skipAsk: true })));
-    const fill = h('button', 'btn sm', hn.whole ? `Add ${hn.qty} here` : `Put ${hn.take} here`); fill.type = 'button';
-    fill.addEventListener('click', act(async () => { await SB.login('master'); await SB.api('POST', `/api/batches/${hn.batch_id}/fill`, { order_id: hn.order_id }); await loadProd(); }));
-    const skip = h('button', 'btn sm', 'Wait for the next KOT'); skip.type = 'button';
-    skip.addEventListener('click', () => { dismissed.add(key); renderProd(); });
-    row.append(prep, fill, skip); c.append(row); el.append(c);
-  }
-
-  for (const b of openBatches()) el.append(collectCard(b));
-  if (!openBatches().length) { const c = h('div', 'card'); c.append(h('strong', null, 'Next batch'), h('p', 'muted small', 'Empty: the next orders collect here, up to ' + prod.limits.normal + ' dosas (stretching to ' + prod.limits.max + '). Then you press Start preparing and choose the tawa.')); el.append(c); }
-
-  const live = prod.batches.filter(b => b.status !== 'CANCELLED');
-  for (const t of prod.tawas.filter(t => t.active || live.some(b => b.tawa_id === t.id))) {
-    const mine = live.filter(b => b.tawa_id === t.id);
-    const cooking = mine.filter(b => b.status === 'STARTED' || b.status === 'CONFIRMED'), done = mine.filter(b => b.status === 'COMPLETED');
-    if (!cooking.length && !done.length && !t.active) continue;
-    const sec = h('div', 'card batch lane');
-    const top = h('div', 'batch-top');
-    top.append(h('strong', null, t.name), h('span', 'chip ' + (cooking.length ? 'ok' : 'dim'), cooking.length ? 'Cooking' : 'Free'));
-    sec.append(top);
-    for (const b of cooking) sec.append(cookCard(b));
-    for (const b of done.slice(-1)) { const r = h('div', 'row'); r.style.marginTop = '8px'; r.append(h('span', 'muted small', `${b.number} done · ${b.total} dosas`)); const x = h('button', 'btn sm', b.last_print ? 'Reprint slip' : 'Print Production Slip'); x.type = 'button'; x.addEventListener('click', act(() => printDialog(b))); r.append(x); sec.append(r); }
-    el.append(sec);
+  el.append(nextCard());
+  for (const t of prod.tawas) for (const b of prod.batches.filter(b => b.tawa_id === t.id && b.status === 'STARTED')) el.append(tawaCard(t, b));
+  if (prod.unmapped.length) {                                        // a dosa the menu does not know is on its order card, but cannot be counted here yet
+    const u = h('section', 'card cook cook-new'); u.append(h('p', 'cook-hint', 'New dosa, not counted above. Tap to add it to the menu:'));
+    for (const x of prod.unmapped) u.append(button('warn', `${x.raw_name} × ${x.qty}`, async () => {
+      if (!SB.canDo('perm:menu')) throw new Error('Ask the admin to add this dosa to the menu'); SB.addMenuItemDialog(x.raw_name, loadProd); }));
+    el.append(u);
   }
 }
 
-const sumBy = b => { const g = new Map(); for (const a of b.allocations) g.set(a.variety_name, (g.get(a.variety_name) || 0) + a.qty); return g; };
-
-// what is on the tawa right now (locked)
-function cookCard(b) {
-  const c = h('div', 'batch'); c.style.paddingTop = '10px'; c.style.borderTop = '1px solid rgba(255,255,255,.08)';
-  const top = h('div', 'batch-top');
-  const [stText, stCls] = STATUS[b.status] || [b.status, 'dim'];
-  top.append(h('span', 'batch-title', b.number), h('span', 'chip ' + stCls, stText), h('span', 'muted small', b.started_at ? `started ${SB.time(b.started_at)}` : ''));
-  c.append(top);
-  for (const [name, q] of sumBy(b)) { const r = h('div', 'alloc'); r.append(h('span', 'q', q), h('span', null, name), h('span', 'refs', [...new Set(b.allocations.filter(a => a.variety_name === name).map(tag))].join(' '))); c.append(r); }
-  if (b.status === 'STARTED' || b.status === 'CONFIRMED') {          // an order that is not wanted now leaves the batch: later (waits at the top) or cancelled (can be recalled)
-    for (const o of orderLines(b.allocations)) {
-      const r = h('div', 'orow');
-      const later = h('button', 'btn sm', 'Later'); later.type = 'button'; later.title = 'The customer asked to wait: it goes back to Waiting, at the top';
-      later.addEventListener('click', act(async () => { await SB.login('master'); await SB.api('POST', `/api/orders/${o.order_id}/later`, {}); SB.toast(`${tag(o)} taken off: customer asked later`); await loadProd(); }));
-      const cx = h('button', 'btn sm danger', 'Cancel'); cx.type = 'button'; cx.title = 'The order is cancelled';
-      cx.addEventListener('click', act(async () => {
-        if (!await SB.confirm({ title: `Cancel ${tag(o)}?`, message: 'It leaves the board and the TV. You can bring it back from Past orders.', ok: 'Cancel order', danger: true })) return;
-        await SB.login('master'); await SB.api('POST', `/api/orders/${o.order_id}/cancel`, {}); SB.toast(`${tag(o)} cancelled`); await loadProd(); }));
-      const body = h('div', 'obody'); body.append(h('span', 'otext', o.lines.join(' · ')));
-      const act_ = h('div', 'oact'); act_.append(later, cx);
-      r.append(h('span', 'refs', tag(o)), body, act_); c.append(r);
+function nextCard() {
+  const c = h('section', 'card cook'), groups = cookGroups(), g = groups[0];
+  // waiting outside any group: automatic grouping is switched off in Settings
+  const loose = prod.pending.reduce((n, v) => n + v.items.filter(i => !i.held).reduce((s, i) => s + i.remaining, 0), 0);
+  c.append(panelHead('Cook next', g ? dosas(g.total) : ''));
+  if (g) {
+    c.append(dosaList(g.allocations));
+    const active = prod.tawas.filter(t => t.active), row = h('div', 'tawas'); let free = 0;
+    for (const t of active) {
+      const busy = prod.batches.some(b => b.tawa_id === t.id && b.status === 'STARTED'), no = g.cannot.includes(t.id);
+      const b = button('primary tawa', null, async () => {
+        const r = await SB.api('POST', `/api/batches/${g.id}/begin`, { tawa_id: t.id, leave_others: true });
+        undoToast(`${dosas(r.total)} on ${t.name}` + (r.left ? `. ${r.left} cannot be cooked there and stay next` : ''), `/api/batches/${g.id}/undo-begin`);
+      });
+      b.append(h('span', null, t.name)); if (busy || no) b.append(h('small', null, busy ? 'cooking' : 'not for these'));
+      b.disabled = busy || no; if (!b.disabled) free++;
+      row.append(b);
     }
-  }
-  if (b.last_print) { const [t, k] = PRINT[b.last_print.status] || [b.last_print.status, 'dim']; c.append(h('span', 'chip ' + k, t + (b.last_print.count > 1 ? ` ×${b.last_print.count}` : ''))); }
-  const row = h('div', 'row');
-  const btn = (label, cls, fn) => { const x = h('button', 'btn sm ' + cls, label); x.type = 'button'; x.addEventListener('click', act(fn)); row.append(x); return x; };
-  const step = a => async () => { await SB.login('master'); await SB.api('POST', `/api/batches/${b.id}/${a}`, {}); await loadProd(); };
-  if (b.status === 'CONFIRMED') btn('Start', 'primary', step('start'));
-  btn('Print Production Slip', '', () => printDialog(b));
-  if (b.status === 'STARTED') btn('Complete', 'primary', step('complete'));
-  if (b.status === 'CONFIRMED') btn('Cancel', 'danger', async () => { if (await SB.confirm({ title: `Cancel ${b.number}?`, message: 'The dosas go back to waiting.', ok: 'Cancel batch', danger: true })) await step('cancel')(); });
-  c.append(row);
+    c.append(h('p', 'cook-hint', !active.length ? 'No tawa is switched on. The admin can switch one on in Settings.' : free ? 'Tap the tawa you put them on' : 'Every tawa is cooking. Press Ready on one first.'), row);
+  } else if (!loose) c.append(h('p', 'cook-hint', 'Nothing to cook. New orders show here by themselves.'));
+  if (loose) c.append(button('', `Add ${dosas(loose)} waiting`, () => SB.api('POST', '/api/batches/auto-assign', {})));
+  const more = groups.slice(1).reduce((n, b) => n + b.total, 0);
+  if (more) c.append(h('p', 'cook-more', `After this: ${more} more waiting`));
   return c;
 }
 
-// an open batch: orders fall in here by themselves; the cook can move them, print the summary, and press Start preparing (which asks for the tawa)
-function collectCard(b) {
-  const { normal, max } = prod.limits, total = b.total;
-  const c = h('div', 'card batch');
-  const top = h('div', 'batch-top');
-  top.append(h('span', 'batch-title', b.number), h('span', 'chip wait', 'Not started'), h('span', 'muted small', total > normal ? `${total} of ${normal} · stretched (up to ${max})` : `${total} of ${normal}`));
-  c.append(top);
-  for (const [name, q] of sumBy(b)) { const r = h('div', 'alloc'); r.append(h('span', 'q', q), h('span', null, name)); c.append(r); }
-  const m = h('div', 'meter' + (total > normal ? ' stretch' : total === normal ? ' full' : ''));
-  const bar = h('i'); bar.style.width = Math.min(100, total / max * 100) + '%'; m.append(bar);
-  if (max > normal) { const mark = h('span', 'mark'); mark.style.left = (normal / max * 100) + '%'; m.append(mark); }
-  c.append(m);
-  const orders = orderLines(b.allocations);
-  const list = h('div', 'orders-in');
-  for (const o of orders) {
-    const r = h('div', 'alloc'); r.append(h('span', 'refs', tag(o)), h('span', 'muted small', o.lines.join(' · ')));
-    const mv = h('button', 'btn sm', 'Move ▸'); mv.type = 'button'; mv.style.marginLeft = 'auto';
-    mv.addEventListener('click', act(() => chooseBatch({ title: `Move ${tag(o)}`, hint: o.lines.join(' · '), exclude: b.id, go: async bid => { await SB.login('master'); await SB.api('POST', `/api/batches/${b.id}/move`, { order_id: o.order_id, to_batch_id: bid }); SB.toast(`${tag(o)} moved`); await loadProd(); } })));
-    r.append(mv); list.append(r);
-  }
-  c.append(list);
-  const row = h('div', 'row');
-  const go = h('button', 'btn sm primary', 'Start preparing'); go.type = 'button';
-  go.addEventListener('click', act(() => startBatch(b)));
-  const pr = h('button', 'btn sm', 'Print summary'); pr.type = 'button'; pr.addEventListener('click', act(() => printDialog(b)));
-  row.append(go, pr); c.append(row);
+function tawaCard(t, b) {
+  const c = h('section', 'card cook on'), time = h('span', null, minutesOn(b)); time.dataset.batch = b.id;
+  c.append(panelHead(t.name, `${dosas(b.total)} · `, time), dosaList(b.allocations), h('p', 'refs', [...new Set(b.allocations.map(tag))].join('  ')));
+  c.append(button('go', 'Ready', async () => {
+    const r = await SB.api('POST', `/api/batches/${b.id}/finish`, {});
+    undoToast(r.ready.length ? `Ready: ${r.ready.map(x => '#' + x).join(' ')}` : `${t.name} is free`, `/api/batches/${b.id}/undo-finish`);
+  }));
   return c;
 }
 
-// A question with buttons; resolves with the chosen value, or null when cancelled.
-const ask = ({ title, lines, choices }) => new Promise(res => {
-  let val = null;
-  SB.modal({ title, onClose: () => res(val), build: body => lines.forEach(l => body.append(l.nodeType ? l : h('p', 'muted', l))),
-    actions: [{ label: 'Cancel', close: true }, ...choices.map(c => ({ label: c.label, kind: c.kind, run: async () => { val = c.value; } }))] });
-});
-const pickTawa = (b, list) => new Promise(res => {
-  let pick = null;
-  const m = SB.modal({ title: `Start ${b.number}: which tawa?`, onClose: () => res(pick), build: body => {
-    body.append(h('p', 'muted small', `${b.total} dosas: ` + [...sumBy(b)].map(([n, q]) => `${n} ${q}`).join(' · ')));
-    const grid = h('div', 'tawa-pick');
-    for (const t of list) {
-      const busy = prod.batches.find(x => x.tawa_id === t.id && ['STARTED', 'CONFIRMED'].includes(x.status));
-      const x = h('button', 'btn tawa-btn'); x.type = 'button';
-      x.append(h('strong', null, t.name.replace(/^Tawa\s*/i, '') || t.name), h('span', 'muted small', busy ? `cooking ${busy.number}` : t.name));
-      x.addEventListener('click', () => { pick = t; m.close(); });
-      grid.append(x);
-    }
-    body.append(grid);
-  }, actions: [{ label: 'Cancel', close: true }] });
-});
-
-// Start preparing. 1) If the next order did not fit under the normal size, ask: put some of it here, or prepare as it is.
-// 2) The tawa: with one active tawa it starts on that one, with several the cook taps one.
-// 3) If earlier orders are still cooking or not marked ready, ask "are they ready?": Yes finishes them (they turn ready on the board and the TV), No keeps them as they are.
-async function startBatch(b, { skipAsk } = {}) {
-  await SB.login('master');
-  const hn = !skipAsk && (prod.hints || []).find(x => x.batch_id === b.id);
-  if (hn) {
-    const t = `#${hn.token || hn.kot_no || hn.order_id}`;
-    const ch = await ask({ title: `${b.number} has ${hn.total} dosas`, lines: [`The next order ${t} has ${hn.qty} dosas.`, hn.whole ? `Add all ${hn.qty} here (${hn.total + hn.take}), or prepare ${b.number} now as it is?` : `Put ${hn.take} of them here (${hn.total + hn.take}), or prepare ${b.number} now as it is?`],
-      choices: [{ label: 'Prepare now', kind: 'primary', value: 'now' }, { label: hn.whole ? `Add ${hn.qty} here` : `Put ${hn.take} here`, value: 'fill' }] });
-    if (!ch) return;
-    if (ch === 'fill') { await SB.api('POST', `/api/batches/${b.id}/fill`, { order_id: hn.order_id }); await loadProd(); b = prod.batches.find(x => x.id === b.id) || b; }
-  }
-  const active = prod.tawas.filter(t => t.active);
-  if (!active.length) { SB.toast('No active tawa. The admin can add one in Settings > Tawa Configuration.'); return; }
-  const tawa = active.length === 1 ? active[0] : await pickTawa(b, active);
-  if (!tawa) return;
-  const busy = prod.batches.find(x => x.tawa_id === tawa.id && x.status === 'STARTED');
-  const prev = (prod.previous || []).filter(r => r.status === 'COMPLETED' || r.tawa_id === tawa.id), tags = [...new Map(prev.map(r => [r.order_id, r])).values()].map(r => '#' + (r.token || r.kot_no || r.order_id)).join('  ');
-  let finish = !!busy;
-  if (prev.length) {
-    const yes = await ask({ title: 'Are the earlier orders ready?', lines: [busy ? `${tawa.name} is still cooking ${busy.number}.` : 'These were cooked earlier and are not marked ready.', h('p', null, tags), `Yes: they are marked ready now${busy ? ` and ${busy.number} is finished` : ''}, then ${b.number} starts.`],
-      choices: [{ label: 'Yes, they are ready', kind: 'primary', value: 'yes' }, { label: 'No, not yet', value: 'no' }] });
-    if (!yes) return;
-    finish = yes === 'yes';
-  }
-  if (busy && !finish) { SB.toast(`${tawa.name} is still cooking ${busy.number}. Choose another tawa, or answer Yes when it is ready.`); return; }
-  await SB.api('POST', `/api/batches/${b.id}/begin`, { tawa_id: tawa.id, finish_previous: finish });
-  SB.toast(`${tawa.name} is cooking ${b.number}` + (finish && prev.length ? `. Earlier orders marked ready.` : ''));
-  await loadProd();
-}
-
-// pick a batch for an order (Move / Add): the other open batches, or a new one. Shows how full each is.
-function chooseBatch({ title, hint, exclude, go }) {
-  const m = SB.modal({ title, build: body => {
-    body.append(h('p', 'muted small', hint));
-    const opt = (label, detail, id) => {
-      const b = h('button', 'btn'); b.type = 'button'; b.style.cssText = 'display:flex;width:100%;justify-content:space-between;margin-bottom:8px';
-      b.append(h('strong', null, label), h('span', 'muted', detail));
-      b.addEventListener('click', async () => { b.disabled = true; try { await go(id); m.close(); } catch (e) { b.disabled = false; if (e.message !== 'cancelled') m.error(e.message); } });
-      body.append(b);
-    };
-    for (const b of openBatches().filter(b => b.id !== exclude)) opt(b.number, `${b.total} of ${prod.limits.normal} (up to ${prod.limits.max})`, b.id);
-    opt('New batch', 'starts empty', null);
-  }, actions: [{ label: 'Cancel', close: true }] });
-}
+// Tools > Print a production slip: the dosas on the tawas and the next groups
+SB.printSlipDialog = async () => {
+  await loadProd(); const list = prod ? [...prod.batches.filter(b => b.status === 'STARTED'), ...cookGroups()] : [];
+  const m = SB.modal({ title: 'Print a production slip', actions: [{ label: 'Close', close: true }], build: body => {
+    if (!list.length) body.append(h('p', 'muted', 'Nothing is waiting or cooking.'));
+    list.forEach((b, i) => { const x = h('button', 'btn wide'); x.type = 'button'; const p = b.last_print && PRINT[b.last_print.status];
+      x.append(h('strong', null, b.tawa_name || (i === list.findIndex(y => !y.tawa_id) ? 'Cook next' : b.number)), h('span', 'muted', dosas(b.total) + (p ? ` · ${p[0]}` : '')));
+      x.addEventListener('click', () => { m.close(); printDialog(b).catch(e => SB.toast(e.message)); }); body.append(x); });
+  } });
+};
 
 // The only place a production slip is printed from. It calls the slip endpoint, never the KOT path.
 async function printDialog(batch) {

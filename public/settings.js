@@ -89,8 +89,8 @@ async function tawasPage(page) {
   const auto = chk(st.auto_assign, 'Put new orders into the next batch automatically');
   auto.box.addEventListener('change', async () => { try { await SB.api('PUT', '/api/settings', { auto_assign: auto.box.checked }); SB.toast(auto.box.checked ? 'New orders are assigned automatically' : 'Automatic assignment is off'); } catch (e) { auto.box.checked = !auto.box.checked; SB.toast(e.message); } });
   const nrm = inp(st.limits.normal, { type: 'number', min: 1, max: 99 }), mx = inp(st.limits.max, { type: 'number', min: 1, max: 99 });
-  page.append(h('h1', null, 'Tawa Configuration'), h('p', 'lead', 'Orders collect in a batch that is not tied to a tawa. When the cook presses Start preparing, they choose which tawa (1, 2, 3...) cooks it.'),
-    E('div', 'card form', auto.label, E('p', 'muted', 'New orders join the open batch up to the normal size and can stretch to the maximum; after that the next order goes into a new batch. An order that does not fit asks the cook whether to split it. If you turn this off, use Assign waiting on the board.'),
+  page.append(h('h1', null, 'Tawa Configuration'), h('p', 'lead', 'The board shows the oldest dosas as one group. The cook taps the tawa they go on, and Ready when they are cooked. No PIN is needed for that.'),
+    E('div', 'card form', auto.label, E('p', 'muted', 'New orders fill the next group up to the normal size; the rest wait for the group after it. A single big order may stretch a group to the maximum. If you turn this off, the cook adds waiting orders with a button on the board.'),
       E('div', 'form two', lab('Normal batch size', nrm), lab('Most a batch can stretch to', mx)),
       E('div', 'row', btn('Save batch size', '', async () => { await SB.api('PUT', '/api/settings', { limits: { normal: +nrm.value, max: +mx.value } }); SB.toast('Saved'); }))),
     E('div', 'row', btn('Add tawa', 'primary', async () => dlg(null))),

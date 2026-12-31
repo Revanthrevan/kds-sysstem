@@ -31,7 +31,7 @@ addEventListener('hashchange', async () => {
 
 function paintWho() {
   $('navSettings').hidden = !SB.canDo('admin');
-  $('toolsBtn').hidden = !(SB.perms.menu || SB.perms.tawas || SB.perms.tv) || SB.canDo('admin');
+  $('toolsBtn').hidden = SB.canDo('admin');
   bumpAdminIdle();
 }
 SB.refreshState = async () => { try { const st = await SB.api('GET', '/api/state'); SB.perms = st.perms; SB.setColumns && SB.setColumns(st.kds_columns); paintWho(); } catch (e) {} };
@@ -50,10 +50,11 @@ $('corner').addEventListener('click', async () => {
   try { await SB.login('admin'); location.hash = '#/settings/menu'; } catch (e) { /* cancelled */ }
 });
 
-// employee tools: only what the admin switched on
+// employee tools: printing a slip, and what the admin switched on
 $('toolsBtn').addEventListener('click', () => {
   const E2 = (t, c, ...k) => { const e = h(t, c); k.flat().forEach(x => x != null && e.append(x.nodeType ? x : document.createTextNode(x))); return e; };
-  SB.modal({ title: 'Tools', build: async body => {
+  const tools = SB.modal({ title: 'Tools', build: async body => {
+    const pr = h('button', 'btn', 'Print a production slip'); pr.type = 'button'; pr.style.cssText = 'display:block;width:100%;margin-bottom:12px'; pr.addEventListener('click', () => { tools.close(); SB.printSlipDialog().catch(e => SB.toast(e.message)); }); body.append(pr);
     const st = await SB.api('GET', '/api/state'); SB.perms = st.perms;
     if (st.perms.menu) { const b = h('button', 'btn', 'Add a dosa to the menu'); b.type = 'button'; b.style.cssText = 'display:block;width:100%;margin-bottom:12px'; b.addEventListener('click', () => SB.addMenuItemDialog('', () => SB.reloadProd && SB.reloadProd())); body.append(b); }
     if (st.perms.tawas) {

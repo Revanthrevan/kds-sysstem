@@ -31,7 +31,11 @@ function Until($seconds, [scriptblock]$test) { $end = (Get-Date).AddSeconds($sec
 Remove-Item "$env:ProgramData\SmashBoard" -Recurse -Force -ErrorAction SilentlyContinue
 Start-Process (Resolve-Path "$PSScriptRoot\..\dist\SmashBoard-Setup.exe").Path
 Until 30 { Button 'Install' }
-$edits = @(Controls | Where-Object { $_.Current.ClassName -eq 'Edit' })
+function Edits { @(Controls | Where-Object { $_.Current.ClassName -eq 'Edit' -and -not $_.Current.IsOffscreen }) }
+Press 'Second POS: send KOTs to the main PC'; Until 10 { (Edits).Count -eq 2 }
+Type-Into (Edits)[1] '192.168.0.10'; Shot '0-second-pos'
+Press 'Main PC: runs the kitchen board (only one PC)'; Until 10 { (Edits).Count -eq 3 }
+$edits = Edits
 if ($edits.Count -ne 3) { Shot 'stuck'; throw "Expected 3 boxes, found $($edits.Count)" }
 if ($edits[0].Current.Name -ne 'SmashKDS') { throw 'The printer name is not filled in' }
 Type-Into $edits[1] '135790'
