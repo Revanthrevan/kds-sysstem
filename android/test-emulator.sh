@@ -13,7 +13,7 @@ echo no | avdmanager create avd -n test -k "$image" -d "$device" > /dev/null
 emulator -avd test -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 3072 > "$work/emulator.log" 2>&1 & emulator=$!
 trap 'kill $emulator $server 2>/dev/null || true' EXIT
 
-shot() { adb exec-out screencap -p > "$work/s.png"; convert "$work/s.png" -resize 1280x -quality 70 "$work/s.jpg" 2>/dev/null || ffmpeg -loglevel error -y -i "$work/s.png" -vf scale=1280:-1 -q:v 6 "$work/s.jpg"; base64 -w 4000 "$work/s.jpg" | sed "s/^/PIC $kind-$1 /"; }
+shot() { adb exec-out screencap -p > "$work/s.png"; convert "$work/s.png" -resize 1280x -quality 70 "$work/s.jpg" || return 0; base64 -w 4000 "$work/s.jpg" | sed "s/^/PIC $kind-$1 /"; }
 fail() { echo "FAIL  $1"; curl -s http://127.0.0.1:3100/test || true; adb shell uiautomator dump /sdcard/u.xml > /dev/null 2>&1 && adb shell cat /sdcard/u.xml | grep -o 'text="[^"]\+"' | head -30; adb logcat -d -t 400 | grep -iE "smashboard|AndroidRuntime|chromium" | tail -40; shot stuck; exit 1; }
 until_ok() { local what=$1 seconds=$2; shift 2; local end=$((SECONDS + seconds)); while [ $SECONDS -lt $end ]; do if "$@" > /dev/null 2>&1; then echo "ok    $what"; return; fi; sleep 1; done; fail "$what"; }
 ui() { adb shell rm -f /sdcard/u.xml; adb shell uiautomator dump /sdcard/u.xml > /dev/null 2>&1; adb shell cat /sdcard/u.xml; }

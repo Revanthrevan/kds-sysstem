@@ -62,7 +62,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
-      - run: sudo chmod 666 /dev/kvm
+      - run: sudo chmod 666 /dev/kvm && sudo apt-get update -q && sudo apt-get install -y -q imagemagick
       - run: android/test-emulator.sh ${{ matrix.kind }} '${{ matrix.image }}' ${{ matrix.device }}
   # The shop's PC installs what is published here, so only a version that passed every test is published, and each version only once.
   release:
