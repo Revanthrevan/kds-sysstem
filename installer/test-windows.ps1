@@ -105,7 +105,8 @@ function StartMain($address) { $env:DATA_DIR = "$env:TEMP\main data"; $env:HTTP_
   $env:DATA_DIR = $env:HTTP_PORT = $env:NEW_PIN = $env:BIND_ADDRESS = $null }
 $mainPc = StartMain '127.0.0.2'
 Check 'the main PC runs' (Until 20 { (Invoke-RestMethod 'http://127.0.0.2:3100/ping' -TimeoutSec 2).kds })
-Check 'installs as a second POS' ((Install '/S /MAIN=127.0.0.2 /PRINTER=SmashKDS') -eq 0)
+$code = Install '/S /MAIN=127.0.0.2 /PRINTER=SmashKDS'; Write-Host "info  exit code $code"
+Check 'installs as a second POS' ($code -eq 0)
 if (-not (Until 15 { (Invoke-RestMethod "$base/ping" -TimeoutSec 2).relay })) { Start-Process "$app\SmashBoard.exe" '/startup' }
 $main2 = 'http://127.0.0.2:3100'
 Check 'the second POS has no board of its own and finds the main PC' (Until 40 { $p = Invoke-RestMethod "$base/ping" -TimeoutSec 2; $p.relay -and $p.main -eq '127.0.0.2' })

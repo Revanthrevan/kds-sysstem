@@ -388,7 +388,11 @@ FunctionEnd
 Function installProgram
   File "/oname=$PLUGINSDIR\check-ports.ps1" "check-ports.ps1"
   checkPorts:
-  nsExec::ExecToStack '${PS} -File "$PLUGINSDIR\check-ports.ps1"'
+  StrCpy $2 ""
+  ${If} $Main != ""
+    StrCpy $2 " -Second"
+  ${EndIf}
+  nsExec::ExecToStack '${PS} -File "$PLUGINSDIR\check-ports.ps1"$2'
   Pop $0
   Pop $1
   ${If} $0 == 1
