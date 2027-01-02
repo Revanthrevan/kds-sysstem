@@ -9,10 +9,11 @@ const db = freshDb(); auth.seedUsers(db, { ADMIN_PIN: '111111' });
 const app = createApp(db, { speechEngine: async () => wav, appDir: process.env.APP_DIR, quietMs: process.env.QUIET_MS ? +process.env.QUIET_MS : undefined });
 display.saveConfig(db, 'Admin', { voice: { ...display.config(db).voice, enabled: true } });
 for (let i = 1; i <= 9; i++) seedOrder(db, [['Masala Dosa', '', (i % 3) + 1], ['Plain Dosa', '', 1]], 500 + i);
-let spoken = 0;
+let spoken = 0, turned = 0;
 http.createServer((q, s) => {
-  if (q.url === '/test') { const roles = [...app.clients].map(c => c.role); return s.end(JSON.stringify({ tv: roles.filter(r => r === 'tv').length, board: roles.filter(r => r !== 'tv').length, spoken })); }
+  if (q.url === '/test') { const roles = [...app.clients].map(c => c.role); return s.end(JSON.stringify({ tv: roles.filter(r => r === 'tv').length, board: roles.filter(r => r !== 'tv').length, spoken, turned, moved: require('../src/orders').openOrders(db).flatMap(o => o.items).filter(i => i.tawa).length })); }
   if (q.url.startsWith('/api/speech?text')) spoken++;
+  if (q.url.startsWith('/ping?app=')) turned = Number(new URL(q.url, 'http://x').searchParams.get('turned'));
   app.handle(q, s);
 }).listen(3100, '0.0.0.0', () => console.log('ready'));
 setInterval(() => app.send('ping', 1), 5000);

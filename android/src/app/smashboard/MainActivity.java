@@ -61,7 +61,8 @@ public final class MainActivity extends Activity {
   private final Handler main = new Handler(Looper.getMainLooper());
   private final ExecutorService worker = Executors.newFixedThreadPool(2);
   private SharedPreferences prefs;
-  private FrameLayout root;
+  private Landscape frame;                                             // the window ...
+  private FrameLayout root;                                            // ... and what is in it, always wide
   private WebView web;
   private View panel;                                                  // a question or a message over the page; null while the page is visible
   private boolean pageFailed, forgetHistory, visible;
@@ -92,8 +93,9 @@ public final class MainActivity extends Activity {
     getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     getWindow().setBackgroundDrawableResource(R.color.background);
     root = new FrameLayout(this);
-    setContentView(root);
-    root.getViewTreeObserver().addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener() {
+    frame = new Landscape(this); frame.addView(root);
+    setContentView(frame);
+    frame.getViewTreeObserver().addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener() {
       @Override public void onGlobalLayout() { makeRoomForKeyboard(); }
     });
     addWeb();
@@ -113,9 +115,11 @@ public final class MainActivity extends Activity {
 
   /** A full-screen window does not shrink for the keyboard by itself, and the field being typed in would be hidden. */
   private void makeRoomForKeyboard() {
-    Rect free = new Rect(); root.getWindowVisibleDisplayFrame(free);
-    int full = root.getRootView().getHeight(), hidden = full - free.bottom, bottom = hidden > full * 0.15 ? hidden : 0;
-    if (root.getPaddingBottom() != bottom) root.setPadding(0, 0, 0, bottom);
+    Rect free = new Rect(); frame.getWindowVisibleDisplayFrame(free);
+    int full = frame.getRootView().getHeight(), hidden = full - free.bottom, bottom = hidden > full * 0.15 ? hidden : 0;
+    // the keyboard comes from the bottom of the window, which is a side of turned content
+    int left = frame.angle() == -90 ? bottom : 0, right = frame.angle() == 90 ? bottom : 0, under = frame.angle() == 0 ? bottom : 0;
+    if (root.getPaddingLeft() != left || root.getPaddingRight() != right || root.getPaddingBottom() != under) root.setPadding(left, 0, right, under);
   }
 
   @Override public void onBackPressed() {
@@ -178,10 +182,11 @@ public final class MainActivity extends Activity {
       main.removeCallbacks(this);
       final String host = host(); final int id = searchId;
       if (host == null || role() == null) return;
+      final String about = "?app=" + Updater.installedVersion(MainActivity.this) + "&role=" + role() + "&turned=" + frame.angle();      // shown on the main PC in Settings
       worker.execute(new Runnable() {
         @Override public void run() {
           useShopNetwork();
-          final boolean there = Finder.answers(host, 3000);
+          final boolean there = Finder.answers(host, 3000, about);
           missed = there ? 0 : missed + 1;
           if (there) lookForUpdate(host);
           final List<String> found = missed >= LOST_AFTER ? Finder.search() : null;

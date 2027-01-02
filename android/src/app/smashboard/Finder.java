@@ -24,10 +24,13 @@ final class Finder {
   private Finder() { }
 
   /** True if Smash Board answers at "address:port". */
-  static boolean answers(String host, int timeoutMs) {
+  static boolean answers(String host, int timeoutMs) { return answers(host, timeoutMs, ""); }
+
+  /** about: what this device tells the main PC about itself, as a query, or nothing. */
+  static boolean answers(String host, int timeoutMs, String about) {
     HttpURLConnection c = null;
     try {
-      c = (HttpURLConnection) new URL("http://" + host + "/ping").openConnection(Proxy.NO_PROXY);
+      c = (HttpURLConnection) new URL("http://" + host + "/ping" + about).openConnection(Proxy.NO_PROXY);
       c.setConnectTimeout(timeoutMs); c.setReadTimeout(timeoutMs * 2); c.setUseCaches(false); c.setInstanceFollowRedirects(false);
       if (c.getResponseCode() != 200) return false;
       byte[] buffer = new byte[512]; int size = 0, n;

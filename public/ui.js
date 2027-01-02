@@ -57,7 +57,7 @@ function reflow(container, mutate) {
   for (const [el, [x, y]] of before) {
     if (!el.isConnected || el.classList.contains('ghost')) continue;
     const dx = x - el.offsetLeft, dy = y - el.offsetTop;
-    if (!dx && !dy) continue;
+    if (!dx && !dy || Math.abs(dy) > innerHeight || Math.abs(dx) > innerWidth) continue;      // from far outside the screen there is nothing to follow with the eyes
     const s = st(el); s.x.p += dx; s.y.p += dy;
     go(el, { x: 0, y: 0 }, { r: .45, d: 1 });
   }
@@ -173,7 +173,7 @@ SB.confirm = ({ title, message, ok = 'OK', danger }) => new Promise(res => {
 /* ---------- API + login ---------- */
 const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} } };
 // The kitchen screens have no login. Only the admin has a PIN, and that access lives in memory.
-SB.BUILD = 14;   // must match the program on the kitchen PC (see /api/state)
+SB.BUILD = 15;   // must match the program on the kitchen PC (see /api/state)
 SB.user = { name: 'Employee', role: 'master' }; SB.token = null;
 store.set('sb_token', null); store.set('sb_user', null);   // forget the old employee login of earlier versions
 SB.adminToken = null; SB.adminUser = null;               // admin access lives in memory only: closing Settings, locking or a reload ends it

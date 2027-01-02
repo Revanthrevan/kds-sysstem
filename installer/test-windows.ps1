@@ -100,22 +100,42 @@ Copy-Item $app "$env:TEMP\main pc" -Recurse
 Stop-Process -Name SmashBoard -Force; Start-Sleep 2
 $env:DATA_DIR = "$env:TEMP\main data"; $env:HTTP_PORT = '3100'; $env:NEW_PIN = '975310'
 & "$env:TEMP\main pc\node.exe" --no-warnings "$env:TEMP\main pc\installer\first-run.js" | Out-Host
-$mainPc = Start-Process "$env:TEMP\main pc\node.exe" -ArgumentList '--no-warnings', 'server.js' -WorkingDirectory "$env:TEMP\main pc" -PassThru -WindowStyle Hidden
-$env:DATA_DIR = $env:HTTP_PORT = $env:NEW_PIN = $null
-Check 'the main PC runs' (Until 20 { Up })
+function StartMain($address) { $env:DATA_DIR = "$env:TEMP\main data"; $env:HTTP_PORT = '3100'; $env:BIND_ADDRESS = $address
+  Start-Process "$env:TEMP\main pc\node.exe" -ArgumentList '--no-warnings', 'server.js' -WorkingDirectory "$env:TEMP\main pc" -PassThru -WindowStyle Hidden
+  $env:DATA_DIR = $env:HTTP_PORT = $env:NEW_PIN = $env:BIND_ADDRESS = $null }
+$mainPc = StartMain '127.0.0.2'
+Check 'the main PC runs' (Until 20 { (Invoke-RestMethod 'http://127.0.0.2:3100/ping' -TimeoutSec 2).kds })
 Check 'installs as a second POS' ((Install '/S /MAIN=127.0.0.2 /PRINTER=SmashKDS') -eq 0)
-Check 'its own board is gone and does not start with Windows' (-not (Test-Path "$app\node.exe") -and -not (Get-Process SmashBoard -ErrorAction SilentlyContinue) -and -not (Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run').SmashBoard)
+if (-not (Until 15 { (Invoke-RestMethod "$base/ping" -TimeoutSec 2).relay })) { Start-Process "$app\SmashBoard.exe" '/startup' }
+$main2 = 'http://127.0.0.2:3100'
+Check 'the second POS has no board of its own and finds the main PC' (Until 40 { $p = Invoke-RestMethod "$base/ping" -TimeoutSec 2; $p.relay -and $p.main -eq '127.0.0.2' })
+Check 'it starts with Windows, and nobody else can connect to it' ((Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run').SmashBoard -like '*SmashBoard.exe*' -and -not (Get-NetFirewallRule -DisplayName 'Smash Board' -ErrorAction SilentlyContinue) -and @(Get-NetTCPConnection -State Listen -LocalPort 3100, 9100 | Where-Object { $_.LocalAddress -notin '127.0.0.1', '127.0.0.2' }).Count -eq 0)
+Check 'its icon opens the board of the main PC' ((Invoke-WebRequest "$base/?app=1" -UseBasicParsing).Content -match 'Smash Board' -and (Invoke-RestMethod "$base/api/state").outlet_name -eq (Invoke-RestMethod "$main2/api/state").outlet_name)
 Check 'its old orders are kept' (Test-Path "$data\smash.db")
 $port = Get-PrinterPort -Name (Get-Printer -Name 'SmashKDS').PortName
-Check 'its printer sends to the main PC, SNMP off' ($port.PrinterHostAddress -eq '127.0.0.2' -and $port.PortNumber -eq 9100 -and -not $port.SNMPEnabled)
+Check 'its printer sends to this same PC, an address that never changes' ($port.PrinterHostAddress -eq '127.0.0.1' -and $port.PortNumber -eq 9100 -and -not $port.SNMPEnabled)
 $check = RunCheck 45 { "Counter No.1`r`nKOT - 88`r`nDine In`r`nItem`r`nSpecial`r`nNote`r`nQty.`r`nRava Dosa`r`n[Note] Less spicy`r`n3" | Out-Printer -Name 'SmashKDS' }
 Check 'connection check: the KOT of a second POS arrives on the main PC' ($check -match 'RESULT: The KOT arrives on the main PC')
-$item = (Invoke-RestMethod "$base/api/production").unmapped
+$item = (Invoke-RestMethod "$main2/api/production").unmapped
 Check 'the main board shows the KOT of the second POS' ($item.raw_name -eq 'Rava Dosa' -and $item.qty -eq 3)
 $setupLog = (& powershell -NoProfile -ExecutionPolicy Bypass -File "$app\setup-printer.ps1") -join "`n"
-Check 'Set up KOT printer keeps the second POS pointed at the main PC' ((Get-Printer -Name 'SmashKDS').PortName -eq 'SmashBoard_127.0.0.2_9100' -and $setupLog -match 'A test print was sent')
+Check 'Set up KOT printer works on a second POS too' ((Get-Printer -Name 'SmashKDS').PortName -eq 'SmashBoard_127.0.0.1_9100' -and $setupLog -match 'A test print was sent')
+
+# the main PC is off, a KOT is printed, and the main PC comes back with a different address
 Stop-Process -Id $mainPc.Id -Force; Start-Sleep 2
-Check 'connection check: names the main PC when it is off' ((RunCheck 5) -match 'RESULT: The main PC \(127.0.0.2\) does not answer')
+Check 'connection check: says that the main PC is not there' ((RunCheck 5) -match 'RESULT: The main PC was not found')
+"Counter No.1`r`nKOT - 89`r`nDine In`r`nItem`r`nSpecial`r`nNote`r`nQty.`r`nSet Dosa`r`n--`r`n4" | Out-Printer -Name 'SmashKDS'
+Check 'a KOT printed meanwhile is kept' (Until 40 { (Invoke-RestMethod "$base/ping" -TimeoutSec 2).waiting -eq 1 })
+Check 'an update of the second POS works while the main PC is off' ((Install '/S') -eq 0)
+if (-not (Until 15 { (Invoke-RestMethod "$base/ping" -TimeoutSec 2).relay })) { Start-Process "$app\SmashBoard.exe" '/startup' }
+Check 'and it stays a second POS with its KOT' (Until 40 { $p = Invoke-RestMethod "$base/ping" -TimeoutSec 2; $p.relay -and $p.waiting -eq 1 })
+$lan = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -match '^(192\.168|10\.|172\.(1[6-9]|2\d|3[01])\.)').IPAddress | Select-Object -First 1
+& powershell -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\check-main.ps1" -Address auto -OwnToo; Check 'the installer finds no main PC when there is none' ($LASTEXITCODE -eq 1)
+$mainPc = StartMain $lan
+Check "the main PC has a new address ($lan)" (Until 20 { (Invoke-RestMethod "http://${lan}:3100/ping" -TimeoutSec 2).kds })
+Check 'the second POS finds it there by itself and hands over the KOT' (Until 120 { @((Invoke-RestMethod "http://${lan}:3100/api/production").unmapped | Where-Object { $_.raw_name -eq 'Set Dosa' -and $_.qty -eq 4 }).Count -eq 1 -and (Invoke-RestMethod "$base/ping").waiting -eq 0 })
+& powershell -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\check-main.ps1" -Address auto -OwnToo; Check 'the installer finds the main PC without an address' ($LASTEXITCODE -eq 0)
+Stop-Process -Id $mainPc.Id -Force; Start-Sleep 2
 Check 'becomes the main PC again' ((Install '/S /MAIN=') -eq 0)
 if (-not (Until 15 { Up })) { Start-Process "$app\SmashBoard.exe" '/startup' }
 Check 'its own orders and PIN are back' (Until 30 { $t = (Invoke-RestMethod "$base/api/login" -Method Post -ContentType 'application/json' -Body '{"name":"Admin","pin":"246810"}').token; (Invoke-RestMethod "$base/api/screens" -Headers @{ Authorization = "Bearer $t" }).kots_today -ge 1 })

@@ -1,8 +1,8 @@
 ; SmashBoard-Setup.exe. Build with installer/build.sh.
 ; Silent use: SmashBoard-Setup.exe /S /PIN=123456 [/PRINTER=SmashKDS] [/OLD=C:\old-smash-board]
 ; /NOSTART: do not start the program at the end (installer/update.ps1 starts it itself)
-; Second POS (only a printer that sends its KOTs to the main PC): SmashBoard-Setup.exe /S /MAIN=192.168.0.10 [/PRINTER=SmashKDS]
-; Exit codes: 2 Windows too old, 3 settings, 4 ports in use, 5 old data, 6 database, 7 main PC not found, 8 printer
+; Second POS (hands its KOTs to the main PC, which it finds by itself): SmashBoard-Setup.exe /S /MAIN=auto [/PRINTER=SmashKDS], or /MAIN=192.168.0.10
+; Exit codes: 2 Windows too old, 3 settings, 4 ports in use, 5 old data, 6 database, 7 main PC not found
 Unicode true
 !include MUI2.nsh
 !include x64.nsh
@@ -47,6 +47,7 @@ Var hMain3
 Var hSecond1      ; ... and only for a second POS
 Var hSecond2
 Var NoStart
+Var NewMain       ; 1: the main PC was chosen just now (not by an update), so it must answer and the remembered one is forgotten
 
 !define MUI_ICON "smashboard.ico"
 !define MUI_UNICON "smashboard.ico"
@@ -102,10 +103,12 @@ Function .onInit
   ${IfNot} ${Errors}
     StrCpy $OldDir $1
   ${EndIf}
+  StrCpy $NewMain 0
   ClearErrors
   ${GetOptions} $0 "/MAIN=" $1               ; "/MAIN=" with nothing after it makes this the main PC again
   ${IfNot} ${Errors}
     StrCpy $Main $1
+    StrCpy $NewMain 1
   ${EndIf}
   StrCpy $NoStart 0
   ClearErrors
@@ -120,6 +123,7 @@ Function .onInit
       Quit
     ${EndIf}
     ${If} $Main != ""
+    ${AndIf} $NewMain == 1                   ; an update must also work while the main PC is off
       Call checkMain
       ${If} $0 != ""
         SetErrorLevel 7
@@ -210,6 +214,11 @@ Function checkMain
   nsExec::Exec '${PS} -File "$PLUGINSDIR\check-main.ps1" -Address "$Main"'
   Pop $1
   StrCpy $0 ""
+  ${If} $1 == 1
+  ${AndIf} $Main == "auto"
+    StrCpy $0 "The main PC was not found on this network.$\r$\n$\r$\n1.  Is the main PC on, with Smash Board running?$\r$\n2.  Are both PCs on the same network?$\r$\n$\r$\nIf both are right, type the address of the main PC here. It shows it in Settings > Screens && Connection."
+    Return
+  ${EndIf}
   ${If} $1 == 2
     StrCpy $0 "$Main is this same PC. Enter the address of the other PC, where Smash Board runs."
   ${ElseIf} $1 != 0
@@ -235,11 +244,15 @@ Function settingsShow
   ${NSD_CreateText} 0 42u 60% 13u $Printer
   Pop $hPrinter
 
-  ${NSD_CreateLabel} 0 63u 100% 10u "Address of the main PC, for example 192.168.0.10"
+  ${NSD_CreateLabel} 0 63u 100% 10u "Main PC: leave $\"auto$\" to find it by itself, or type its address"
   Pop $hSecond1
-  ${NSD_CreateText} 0 74u 45% 13u $Main
+  ${If} $Main == ""
+    ${NSD_CreateText} 0 74u 45% 13u "auto"
+  ${Else}
+    ${NSD_CreateText} 0 74u 45% 13u $Main
+  ${EndIf}
   Pop $hMain
-  ${NSD_CreateLabel} 0 92u 100% 36u "The main PC shows it in Settings > Screens && Connection. Both PCs must be on the same network. If Smash Board already runs on this PC it is turned off here, and its old orders are kept."
+  ${NSD_CreateLabel} 0 92u 100% 36u "Both PCs must be on the same network. If the address of the main PC changes later, this PC finds it again. If this PC has a board of its own it is turned off, and its old orders are kept."
   Pop $hSecond2
 
   ${If} $HasData == 1
@@ -311,11 +324,12 @@ Function settingsLeave
     ${NSD_GetText} $hOld $OldDir
   ${EndIf}
   StrCpy $Main ""
+  StrCpy $NewMain 1
   ${NSD_GetState} $hModeSecond $1
   ${If} $1 == ${BST_CHECKED}
     ${NSD_GetText} $hMain $Main
     ${If} $Main == ""
-      MessageBox MB_ICONEXCLAMATION "Enter the address of the main PC."
+      MessageBox MB_ICONEXCLAMATION "Type auto, or the address of the main PC."
       Abort
     ${EndIf}
   ${EndIf}
@@ -332,10 +346,6 @@ FunctionEnd
 
 ; the installer runs as administrator, the program must run as the normal user (default printer, voice): Explorer starts it for us
 Function openBoard
-  ${If} $Main != ""
-    Exec '"$WINDIR\explorer.exe" "http://$Main:3100/"'
-    Return
-  ${EndIf}
   Exec '"$WINDIR\explorer.exe" "$INSTDIR\SmashBoard.exe"'
 FunctionEnd
 
@@ -353,6 +363,7 @@ FunctionEnd
   RMDir /r "$INSTDIR\update"
   RMDir /r "$INSTDIR\previous"
   Delete "$INSTDIR\update.json"
+  Delete "$INSTDIR\second.json"
   RMDir /r "$INSTDIR\src"
   RMDir /r "$INSTDIR\public"
   RMDir /r "$INSTDIR\installer"
@@ -373,28 +384,8 @@ FunctionEnd
   RMDir /r "$SMPROGRAMS\Smash Board"
 !macroend
 
-; A second POS: no board of its own, only the printer that sends KOTs to the main PC. Its old orders stay in $DataDir.
-Function installSecond
-  DetailPrint "Turning off Smash Board on this PC..."
-  !insertmacro removeProgram
-  SetOutPath "$INSTDIR"
-  File "${STAGE}\setup-printer.ps1"
-  File "${STAGE}\setup-printer.bat"
-  File "${STAGE}\check-connection.bat"
-  DetailPrint "Adding the printer $Printer, which sends to $Main..."
-  nsExec::ExecToLog '${PS} -File "$INSTDIR\setup-printer.ps1" -Name "$Printer" -Address "$Main" -NoTest'
-  Pop $0
-  ${If} $0 != 0
-    MessageBox MB_ICONSTOP "The printer $Printer could not be added. Press Show details and send a photo of it." /SD IDOK
-    SetErrorLevel 8
-    Abort "The printer could not be added"
-  ${EndIf}
-  WriteRegStr HKLM "${REG}" "Main" "$Main"
-  CreateDirectory "$SMPROGRAMS\Smash Board"
-  WriteINIStr "$DESKTOP\Smash Board.url" "InternetShortcut" "URL" "http://$Main:3100/"
-FunctionEnd
-
-Function installMain
+; what both kinds of PC need: the program, its data folder, the printer, the updates and the icons
+Function installProgram
   File "/oname=$PLUGINSDIR\check-ports.ps1" "check-ports.ps1"
   checkPorts:
   nsExec::ExecToStack '${PS} -File "$PLUGINSDIR\check-ports.ps1"'
@@ -409,11 +400,59 @@ Function installMain
   DetailPrint "Copying the program..."
   RMDir /r "$INSTDIR\src"
   RMDir /r "$INSTDIR\public"
+  Delete "$INSTDIR\second.json"
   SetOutPath "$INSTDIR"
   File /r "${STAGE}\*.*"
-
-  ; every Windows user on this PC may run the program, so all of them must be able to write its data
   CreateDirectory "$DataDir"
+
+  nsExec::Exec 'netsh advfirewall firewall delete rule name="Smash Board"'
+  Pop $0
+FunctionEnd
+
+Function installRest
+  ; every Windows user on this PC may run the program, so all of them must be able to write its data
+  nsExec::Exec 'icacls "$DataDir" /grant *S-1-5-32-545:(OI)(CI)M /T /C'
+  Pop $0
+
+  DetailPrint "Adding the printer $Printer..."
+  nsExec::ExecToLog '${PS} -File "$INSTDIR\setup-printer.ps1" -Name "$Printer" -NoTest'
+  Pop $0
+  ${If} $0 != 0
+    MessageBox MB_ICONEXCLAMATION "Smash Board is installed, but the printer $Printer could not be added. Press Show details to see why, then try Set up KOT printer in the Start menu." /SD IDOK
+  ${EndIf}
+
+  DetailPrint "Preparing automatic updates..."
+  nsExec::ExecToLog '${PS} -File "$INSTDIR\installer\tasks.ps1"'
+  Pop $0
+  ${If} $0 != 0
+    DetailPrint "Automatic updates are not available on this PC. New versions can still be installed by hand."
+  ${EndIf}
+
+  WriteRegStr HKLM "${RUNKEY}" "SmashBoard" '"$INSTDIR\SmashBoard.exe" /startup'
+  CreateDirectory "$SMPROGRAMS\Smash Board"
+  CreateShortcut "$SMPROGRAMS\Smash Board\Smash Board.lnk" "$INSTDIR\SmashBoard.exe"
+  CreateShortcut "$SMPROGRAMS\Smash Board\Smash Board Customer TV.lnk" "$INSTDIR\SmashBoard.exe" "/tv"
+  Delete "$DESKTOP\Smash Board.url"
+  CreateShortcut "$DESKTOP\Smash Board.lnk" "$INSTDIR\SmashBoard.exe"
+FunctionEnd
+
+; A second POS: second.json tells the program to hand its KOTs to the main PC instead of showing a board of its own. Its old orders stay in $DataDir.
+; It only listens to this PC itself, so the firewall needs no rule.
+Function installSecond
+  Call installProgram
+  FileOpen $0 "$INSTDIR\second.json" w
+  FileWrite $0 '{"main":"$Main"}'
+  FileClose $0
+  ${If} $NewMain == 1
+    Delete "$DataDir\relay\main.json"
+  ${EndIf}
+  Delete "$SMPROGRAMS\Smash Board\Reset Admin PIN.lnk"
+  Call installRest
+  WriteRegStr HKLM "${REG}" "Main" "$Main"
+FunctionEnd
+
+Function installMain
+  Call installProgram
   ${If} $HasData != 1
   ${AndIf} $OldDir != ""
     DetailPrint "Bringing over the old data..."
@@ -434,38 +473,14 @@ Function installMain
     SetErrorLevel 6
     Abort "Database setup failed"
   ${EndIf}
-  nsExec::Exec 'icacls "$DataDir" /grant *S-1-5-32-545:(OI)(CI)M /T /C'
-  Pop $0
 
   ; other screens may connect, but only from the shop's own network. Any profile: many shop Wi-Fis are marked "Public".
   DetailPrint "Allowing the kitchen screen and TV to connect..."
-  nsExec::Exec 'netsh advfirewall firewall delete rule name="Smash Board"'
-  Pop $0
   nsExec::ExecToLog 'netsh advfirewall firewall add rule name="Smash Board" dir=in action=allow protocol=TCP localport=3100,9100 remoteip=localsubnet profile=any program="$INSTDIR\node.exe"'
   Pop $0
-
-  DetailPrint "Adding the printer $Printer..."
-  nsExec::ExecToLog '${PS} -File "$INSTDIR\setup-printer.ps1" -Name "$Printer" -Address 127.0.0.1 -NoTest'
-  Pop $0
-  ${If} $0 != 0
-    MessageBox MB_ICONEXCLAMATION "Smash Board is installed, but the printer $Printer could not be added. Press Show details to see why, then try Set up KOT printer in the Start menu." /SD IDOK
-  ${EndIf}
-  DeleteRegValue HKLM "${REG}" "Main"
-
-  DetailPrint "Preparing automatic updates..."
-  nsExec::ExecToLog '${PS} -File "$INSTDIR\installer\tasks.ps1"'
-  Pop $0
-  ${If} $0 != 0
-    DetailPrint "Automatic updates are not available on this PC. New versions can still be installed by hand."
-  ${EndIf}
-
-  WriteRegStr HKLM "${RUNKEY}" "SmashBoard" '"$INSTDIR\SmashBoard.exe" /startup'
-  CreateDirectory "$SMPROGRAMS\Smash Board"
-  CreateShortcut "$SMPROGRAMS\Smash Board\Smash Board.lnk" "$INSTDIR\SmashBoard.exe"
-  CreateShortcut "$SMPROGRAMS\Smash Board\Smash Board Customer TV.lnk" "$INSTDIR\SmashBoard.exe" "/tv"
+  Call installRest
   CreateShortcut "$SMPROGRAMS\Smash Board\Reset Admin PIN.lnk" "$INSTDIR\reset-pin.bat"
-  Delete "$DESKTOP\Smash Board.url"
-  CreateShortcut "$DESKTOP\Smash Board.lnk" "$INSTDIR\SmashBoard.exe"
+  DeleteRegValue HKLM "${REG}" "Main"
 FunctionEnd
 
 Section "Install"
@@ -490,9 +505,8 @@ Section "Install"
   WriteRegDWORD HKLM "${UNINST}" "NoModify" 1
   WriteRegDWORD HKLM "${UNINST}" "NoRepair" 1
 
-  ; start now, as the normal user and without opening the browser
-  ${If} $Main == ""
-  ${AndIf} $NoStart == 0
+  ; start now, as the normal user and without opening the board
+  ${If} $NoStart == 0
     CreateShortcut "$INSTDIR\start.lnk" "$INSTDIR\SmashBoard.exe" "/startup"
     Exec '"$WINDIR\explorer.exe" "$INSTDIR\start.lnk"'
     Sleep 3000

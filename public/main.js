@@ -62,6 +62,14 @@ $('toolsBtn').addEventListener('click', () => {
       fs.addEventListener('click', () => { tools.close(); (document.fullscreenElement ? document.exitFullscreen() : root.requestFullscreen()).catch(() => SB.toast('This browser does not allow full screen')); }); body.append(fs);
     }
     const st = await SB.api('GET', '/api/state'); SB.perms = st.perms;
+    if (st.old_orders) {
+      const many = `${st.old_orders} old order${st.old_orders === 1 ? '' : 's'}`, b = h('button', 'btn', `Clear ${many}`); b.type = 'button'; b.style.cssText = pr.style.cssText;
+      b.addEventListener('click', async () => {
+        tools.close();
+        if (!await SB.confirm({ title: `Clear ${many}?`, message: 'Every order older than 3 hours leaves the board and the TV. Newer orders stay. This cannot be undone.', ok: 'Clear', danger: true })) return;
+        try { SB.toast(`${(await SB.api('POST', '/clear-old', {})).cleared} old orders cleared`); } catch (e) { SB.toast(e.message); }
+      }); body.prepend(b);
+    }
     if (st.perms.menu) { const b = h('button', 'btn', 'Add a dosa to the menu'); b.type = 'button'; b.style.cssText = 'display:block;width:100%;margin-bottom:12px'; b.addEventListener('click', () => SB.addMenuItemDialog('', () => {})); body.append(b); }
     if (st.perms.tawas) {
       const tawas = await SB.api('GET', '/api/tawas'); body.append(h('strong', null, 'Tawas'));
@@ -84,10 +92,10 @@ async function start() {
 }
 start();
 
-// if this PC's network address changed, the Petpooja printer and the TV point at the old one: say so on every screen
+// said on every screen only while it matters: a second POS still prints to this PC's old address. Gone as soon as a KOT from there arrives.
 async function checkIpAlert() {
   try { const st = await SB.api('GET', '/api/state'), el = $('ipAlert'); SB.perms = st.perms; paintWho();
     if (st.build !== SB.BUILD) { el.textContent = 'The program on the kitchen PC is older than this page. Close its black window and double-click start.bat again. Until then some buttons will not work.'; el.hidden = false; }
-    else if (st.ip_alert) { el.textContent = `This PC's network address changed from ${st.ip_alert.from} to ${st.ip_alert.to}. New orders and the TV will not connect until the admin follows Settings > Screens & Connection.`; el.hidden = false; } else el.hidden = true; } catch (e) {}
+    else if (st.ip_alert) { el.textContent = `Orders from the second POS may be missing: the main PC's address changed to ${st.ip_alert.to}. Install the newest Smash Board on the second POS.`; el.hidden = false; } else el.hidden = true; } catch (e) {}
 }
 checkIpAlert(); setInterval(checkIpAlert, 60000);

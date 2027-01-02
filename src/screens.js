@@ -1,5 +1,5 @@
 // Screens & connection: this PC's network address, the links other screens need, and a warning when the address changes.
-// Petpooja's printer and the TV both point at this PC's address, so a changed address silently stops orders. We notice it.
+// A printer on another PC may point at this PC's address, so a changed address could silently stop its orders. We notice it.
 const os = require('os');
 const { get, getSetting, setSetting } = require('./db');
 const { audit } = require('./audit');
@@ -27,6 +27,18 @@ function checkIp(db, ips, now = Date.now()) {
   return alert;
 }
 
+// Most things find this PC by themselves: the Android app and a second POS set up by the installer. Only a printer on another PC that was given this
+// address by hand stops when it changes. Such a printer is noticed when it sends a KOT; only then is there anything to warn about.
+const WEEK = 7 * 86400000;
+function kotFrom(db, address, own, now = Date.now()) {
+  const from = String(address || '').replace(/^::ffff:/, '');
+  if (!from || from === '::1' || /^127\./.test(from) || own.includes(from)) return;
+  if (now - (getSetting(db, 'direct_pos_at', 0) || 0) > 600000) setSetting(db, 'direct_pos_at', now);
+  if (getSetting(db, 'ip_alert', null)) setSetting(db, 'ip_alert', null);          // it arrives, so the new address is known there
+}
+function kotFromRelay(db) { for (const k of ['direct_pos_at', 'ip_alert']) if (getSetting(db, k, null)) setSetting(db, k, null); }
+const ipAlert = (db, now = Date.now()) => (now - (getSetting(db, 'direct_pos_at', 0) || 0) < WEEK ? getSetting(db, 'ip_alert', null) : null);
+
 function info(db, { ips, httpPort, kotPort, tvs = 0, screens = 0, now = Date.now() }) {
   const dayStart = new Date(now); dayStart.setHours(0, 0, 0, 0);
   const last = get(db, 'SELECT MAX(received_at) AS t FROM orders');
@@ -35,7 +47,7 @@ function info(db, { ips, httpPort, kotPort, tvs = 0, screens = 0, now = Date.now
     ips, http_port: httpPort, kot_port: kotPort,
     last_kot_at: last && last.t ? last.t : null, kots_today: today ? today.n : 0,
     tv_connected: tvs, screens_connected: screens, now,
-    ip_alert: getSetting(db, 'ip_alert', null),
+    ip_alert: ipAlert(db, now),
   };
 }
 
@@ -46,4 +58,4 @@ function ackIpAlert(db, actor) {
   return { ok: true };
 }
 
-module.exports = { lanIps, checkIp, info, ackIpAlert };
+module.exports = { lanIps, checkIp, info, ackIpAlert, ipAlert, kotFrom, kotFromRelay };

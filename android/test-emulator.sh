@@ -59,6 +59,17 @@ if [ "$kind" = tablet ]; then
 adb shell settings put system accelerometer_rotation 0; adb shell settings put system user_rotation 1; sleep 4
 adb exec-out screencap -p > "$work/r.png"; [ "$(identify -format '%[fx:w>h]' "$work/r.png")" = 1 ] && echo 'ok    stays landscape when the device is turned' || { shot rotated; fail 'stays landscape when the device is turned'; }
 adb shell settings put system user_rotation 0
+
+# some tablets ignore what an app asks for. Android's own switches for that (OVERRIDE_ANY_ORIENTATION, OVERRIDE_UNDEFINED_ORIENTATION_TO_PORTRAIT) do the same here.
+for c in 265464455 265452344; do adb shell am compat enable $c $app; done; sleep 1; open_app; until_ok 'the page opens on a tablet that refuses landscape' 60 connected board; sleep 12
+adb exec-out screencap -p > "$work/r.png"; [ "$(identify -format '%[fx:w<h]' "$work/r.png")" = 1 ] || { shot forced; fail 'this tablet should have been forced to a tall screen'; }
+turned=$(curl -s http://127.0.0.1:3100/test | grep -oE '"turned":-?[0-9]+' | cut -d: -f2); shot forced; echo "info  turned by the app: $turned"
+[ "${turned#-}" = 90 ] && echo 'ok    the app turns the board itself' || fail 'the app turns the board itself'
+read -r w h < <(identify -format '%w %h\n' "$work/r.png")
+# the first button "Tawa 1" of the first order: 10% from the left and 27% from the top of the wide board
+if [ "$turned" = 90 ]; then x=$((w - w * 27 / 100)); y=$((h * 10 / 100)); else x=$((w * 27 / 100)); y=$((h - h * 10 / 100)); fi
+adb shell input tap $x $y; moved() { curl -s http://127.0.0.1:3100/test | grep -q '"moved":[1-9]'; }; until_ok 'and touches land on the right button' 15 moved; sleep 2; shot forced-touched
+for c in 265464455 265452344; do adb shell am compat disable $c $app; done; sleep 1; open_app; until_ok 'wide again' 60 connected board; sleep 3
 fi
 if [ "$kind" = tv ]; then
   curl -s -X POST "http://127.0.0.1:3100/announce?id=1"

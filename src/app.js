@@ -17,12 +17,14 @@ const screens = require('./screens');
 const speech = require('./speech');
 const updates = require('./updates');
 const rawprint = require('./rawprint');
-const { isKot } = require('./kot');
+const { isKot, parseKot } = require('./kot');
 const { createSpeaker } = require('./speaker');
 const petpooja = require('./petpooja');
 const kotslip = require('./kotslip');
 
-const BUILD = 14;   // the pages compare this with their own number: a page newer than the running program tells the person to restart it
+const BUILD = 15;   // the pages compare this with their own number: a page newer than the running program tells the person to restart it
+
+const OLD_MS = 3 * 3600000;   // an open order older than this was served long ago
 
 function createApp(db, opts = {}) {
   const publicDir = opts.publicDir || path.join(__dirname, '..', 'public');
@@ -49,6 +51,14 @@ function createApp(db, opts = {}) {
     send('done', { id: oid }); return true;
   }
 
+  let boardId = getSetting(db, 'board_id', null); if (!boardId) { boardId = require('crypto').randomUUID(); setSetting(db, 'board_id', boardId); }
+  const apps = new Map();
+  function seenApp({ query, req }) {
+    const version = query.get('app'), now = Date.now(); if (!/^\d+(\.\d+){1,2}$/.test(version || '')) return;
+    for (const [k, a] of apps) if (now - a.at > 60000) apps.delete(k);
+    if (apps.size < 50) apps.set(req.socket.remoteAddress, { at: now, version, role: query.get('role') === 'tv' ? 'tv' : 'board', turned: Number(query.get('turned')) || 0 });
+  }
+
   const R = [];   // [method, regex, role|null, handler]
   const route = (m, p, role, h) => R.push([m, new RegExp('^' + p.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), role, h]);
   const id = c => Number(c.params.id);
@@ -61,11 +71,11 @@ function createApp(db, opts = {}) {
     const r = display.saveConfig(db, c.user.name, c.body || {}); send('refresh', { topic: 'display' }); return r; });
   // lets the admin hear and see how an announcement looks on the TV (number 0)
   route('POST', '/api/display/test', 'admin', () => { send('announce', { id: 0, label: '0' }); speaker.press('test', '0'); return { ok: true }; });
-  route('GET', '/api/state', null, () => ({ build: BUILD, outlet_name: getSetting(db, 'outlet_name', ''), time: Date.now(), ip_alert: getSetting(db, 'ip_alert', null), slip_details: getSetting(db, 'slip_allow_details', false) === true, perms: auth.perms(db) }));
+  route('GET', '/api/state', null, () => ({ build: BUILD, outlet_name: getSetting(db, 'outlet_name', ''), time: Date.now(), ip_alert: screens.ipAlert(db), old_orders: orders.countOld(db, Date.now() - OLD_MS), slip_details: getSetting(db, 'slip_allow_details', false) === true, perms: auth.perms(db) }));
   // screens and connection: the links other screens need, the printer address, and whether orders are arriving
   route('GET', '/api/screens', 'admin', () => {
-    const live = [...clients];
-    return { last_print: lastPrint, order_source: sourceOf(), ...screens.info(db, { ips: lanIps(), httpPort: opts.httpPort || 3000, kotPort: deps.kotPort, tvs: live.filter(c => c.role === 'tv').length, screens: live.filter(c => c.role !== 'tv').length }) };
+    const live = [...clients], now = Date.now();
+    return { apps: [...apps.values()].filter(a => now - a.at < 60000).map(({ version, role, turned }) => ({ version, role, turned: !!turned })), last_print: lastPrint, order_source: sourceOf(), ...screens.info(db, { ips: lanIps(), httpPort: opts.httpPort || 3000, kotPort: deps.kotPort, tvs: live.filter(c => c.role === 'tv').length, screens: live.filter(c => c.role !== 'tv').length }) };
   });
   route('POST', '/api/screens/ack', 'admin', c => screens.ackIpAlert(db, c.user.name));
   route('POST', '/api/login', null, c => auth.login(db, c.body.name, c.body.pin));
@@ -228,7 +238,13 @@ function createApp(db, opts = {}) {
     if (!o) throw new HttpError(404, 'Not found');
     send('order', o); refresh('production'); audit(db, 'kitchen screen', 'order_recall', 'order', o.id, null); return o;
   });
-  route('GET', '/ping', null, () => ({ kds: true, prints, version: updates.VERSION }));   // prints: how many arrived since the start (a second POS uses it to check its connection)
+  route('POST', '/clear-old', null, () => {
+    const cleared = orders.clearOld(db, Date.now() - OLD_MS);
+    if (cleared) { audit(db, 'kitchen screen', 'orders_clear_old', 'order', null, { cleared }); updateAll(); refresh('production'); }
+    return { cleared };
+  });
+  // id: stays the same when the address changes. The Android app says here which version it is (Settings > Screens & Connection shows it).
+  route('GET', '/ping', null, c => { seenApp(c); return { kds: true, id: boardId, prints, version: updates.VERSION }; });   // prints: how many arrived since the start (a second POS uses it to check its connection)
 
   async function handle(req, res) {
     const cors = { 'Access-Control-Allow-Origin': '*' };
@@ -246,6 +262,15 @@ function createApp(db, opts = {}) {
       return;
     }
 
+    if (url.pathname === '/kot' && req.method === 'POST') {          // a KOT from a second POS (src/relay.js), which keeps it until this answers. The header keeps web pages out: browsers ask first, and are not allowed.
+      const name = String(req.headers['x-smash-kot'] || ''), answer = (status, body) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
+      if (!/^[\w.-]{8,80}$/.test(name)) return answer(403, { error: 'Not a second POS' });
+      try {
+        const buf = await readBytes(req, 4 * 1024 * 1024);
+        if (!handed.has(name)) { receive(buf); handed.add(name); if (handed.size > 500) handed.delete(handed.values().next().value); }   // asked twice because the answer got lost: one order
+        screens.kotFromRelay(db); return answer(200, { ok: true });
+      } catch (e) { console.error('KOT from the second POS:', e.message); return answer(e.status || 500, { error: e.message }); }
+    }
     if (url.pathname === '/api/speech' && req.method === 'GET' && url.searchParams.has('diag')) {    // what the PC's voice did last (shown by test-voice.bat and for support)
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...cors }); return res.end(JSON.stringify(voice.diag()));
     }
@@ -379,6 +404,16 @@ function createApp(db, opts = {}) {
     return o;
   }
 
+  // every print that reaches this PC, over the printer port or from a second POS
+  const handed = new Set();
+  function receive(buf, from) {
+    if (from) screens.kotFrom(db, from, lanIps());
+    if (opts.keepCopy) opts.keepCopy(buf);
+    const o = onKot(parseKot(buf), buf);
+    console.log(o ? `KOT #${o.id}: ${o.items.length} items` : `Ignored a print (${buf.length} bytes, kept in captures)${buf.length >= 8 && lastPrint ? ': ' + lastPrint.note : ''}`);
+    return o;
+  }
+
   // a ready order nobody dispatched is dispatched by itself after the configured minutes
   function autoDispatch(now = Date.now()) {
     const done = [];
@@ -389,7 +424,13 @@ function createApp(db, opts = {}) {
     return done;
   }
 
-  return { voice, handle, onKot, onWebhook, lastPrint: () => lastPrint, forwardKot, send, clients, production, autoDispatch, updater, updateTick };
+  return { voice, handle, onKot, receive, onWebhook, lastPrint: () => lastPrint, forwardKot, send, clients, production, autoDispatch, updater, updateTick };
+}
+
+async function readBytes(req, most) {
+  const parts = []; let size = 0;
+  for await (const d of req) { size += d.length; if (size > most) throw new HttpError(413, 'Too big'); parts.push(d); }
+  return Buffer.concat(parts);
 }
 
 function readJson(req) {

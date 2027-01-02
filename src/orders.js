@@ -124,6 +124,10 @@ function recall(db, id, now = Date.now()) {
   return shape(db, id);
 }
 
+// orders nobody finished for hours: they were served long ago. They leave the board and count as done at their own time, so the waiting times stay right.
+const countOld = (db, before) => get(db, `SELECT COUNT(*) AS n FROM orders WHERE status = 'open' AND received_at < ?`, before).n;
+const clearOld = (db, before) => run(db, `UPDATE orders SET status = 'done', done_at = COALESCE(ready_at, received_at) WHERE status = 'open' AND received_at < ?`, before).changes;
+
 // READY orders nobody dispatched within `minutes` (0 = automatic dispatch is off)
 function dueForDispatch(db, now, minutes) {
   if (!(minutes > 0)) return [];
@@ -134,4 +138,4 @@ function dueForDispatch(db, now, minutes) {
 const unmapped = db => all(db, `SELECT oi.raw_name, SUM(oi.qty) AS qty FROM order_items oi JOIN orders o ON o.id = oi.order_id
   WHERE o.status = 'open' AND oi.ready = 0 AND oi.menu_item_id IS NULL GROUP BY oi.raw_name ORDER BY MIN(oi.id)`);
 
-module.exports = { isOpen, byExternal, ingest, shape, openOrders, setItemReady, readyItem, moveItems, markAllReady, markDone, cancel, hold, recent, recall, dueForDispatch, unmapped };
+module.exports = { isOpen, byExternal, ingest, shape, openOrders, setItemReady, readyItem, moveItems, markAllReady, markDone, cancel, hold, recent, recall, dueForDispatch, unmapped, countOld, clearOld };

@@ -33,7 +33,7 @@ Start-Process (Resolve-Path "$PSScriptRoot\..\dist\SmashBoard-Setup.exe").Path
 Until 30 { Button 'Install' }
 function Edits { @(Controls | Where-Object { $_.Current.ClassName -eq 'Edit' -and -not $_.Current.IsOffscreen }) }
 Press 'Second POS: send KOTs to the main PC'; Until 10 { (Edits).Count -eq 2 }
-Type-Into (Edits)[1] '192.168.0.10'; Shot '0-second-pos'
+if ((Edits)[1].Current.Name -ne 'auto') { throw "The main PC box says '$((Edits)[1].Current.Name)' instead of auto" }; Shot '0-second-pos'
 Press 'Main PC: runs the kitchen board (only one PC)'; Until 10 { (Edits).Count -eq 3 }
 $edits = Edits
 if ($edits.Count -ne 3) { Shot 'stuck'; throw "Expected 3 boxes, found $($edits.Count)" }

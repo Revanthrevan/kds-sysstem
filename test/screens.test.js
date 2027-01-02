@@ -20,6 +20,7 @@ test('checkIp: remembers the address, warns when it changes, clears when the old
   assert.equal(screens.checkIp(db, ['192.168.1.200']).to, '192.168.1.200');    // stays until dealt with
   assert.equal(screens.checkIp(db, ['192.168.1.176']), null);                  // the old address is back: nothing to fix
   screens.checkIp(db, ['192.168.1.50']);
+  require('../src/db').setSetting(db, 'direct_pos_at', Date.now());            // another PC prints to this one
   assert.ok(screens.info(db, { ips: ['192.168.1.50'], httpPort: 3000, kotPort: 9100 }).ip_alert);
   screens.ackIpAlert(db, 'Admin');
   assert.equal(screens.info(db, { ips: ['192.168.1.50'], httpPort: 3000, kotPort: 9100 }).ip_alert, null);
@@ -83,5 +84,24 @@ test('voice for several numbers and the TV sound test', async () => {
   assert.equal(c.voice.template_many, 'Tokens {n} are ready');
   assert.equal((await api.call('POST', '/api/display/test', {})).status, 401);
   assert.equal((await api.call('POST', '/api/display/test', {}, api.admin)).status, 200);
+  await api.close();
+});
+
+test('old orders: cleared on request only, newer ones stay, and the waiting times are not touched', async () => {
+  const api = await startApi(), { run, get } = require('../src/db');
+  const old = seedOrder(api.db, undefined, 1), fresh = seedOrder(api.db, undefined, 2), then = Date.now() - 42 * 3600000;
+  run(api.db, 'UPDATE orders SET received_at = ? WHERE id = ?', then, old.id);
+  assert.equal((await api.call('GET', '/api/state')).body.old_orders, 1);
+  assert.equal((await api.call('POST', '/clear-old', {})).body.cleared, 1);
+  assert.deepEqual(require('../src/orders').openOrders(api.db).map(o => o.id), [fresh.id]);
+  const row = get(api.db, 'SELECT status, done_at FROM orders WHERE id = ?', old.id); assert.equal(row.status, 'done'); assert.equal(row.done_at, then);
+  assert.equal((await api.call('GET', '/api/state')).body.old_orders, 0); assert.equal((await api.call('POST', '/clear-old', {})).body.cleared, 0);
+  await api.close();
+});
+
+test('the Android app says which version it is', async () => {
+  const api = await startApi();
+  await fetch(api.base + '/ping?app=1.2&role=tv&turned=0'); await fetch(api.base + '/ping?app=<b>&role=tv');
+  assert.deepEqual((await api.call('GET', '/api/screens', null, api.admin)).body.apps, [{ version: '1.2', role: 'tv', turned: false }]);
   await api.close();
 });

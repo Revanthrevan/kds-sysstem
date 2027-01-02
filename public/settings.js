@@ -235,8 +235,9 @@ async function screensPage(page) {
         E('span', 'muted', 'Last order from Petpooja'), E('span', null, lastTxt),
         E('span', 'muted', 'Orders received today'), E('span', null, st.kots_today),
         E('span', 'muted', 'Customer TVs connected'), E('span', null, h('span', 'chip ' + (st.tv_connected ? 'ok' : 'dim'), st.tv_connected ? st.tv_connected + ' connected' : 'None')),
-        E('span', 'muted', 'Kitchen screens connected'), E('span', null, st.screens_connected)),
-      E('p', 'muted small', st.last_kot_at ? 'If this stays old while orders are being taken, the Petpooja printer address is wrong or the PC address changed.' : 'Print one KOT from Petpooja to the "kds" printer. It should appear here within seconds.')));
+        E('span', 'muted', 'Kitchen screens connected'), E('span', null, st.screens_connected),
+        E('span', 'muted', 'Android apps (1.2 or newer)'), E('span', null, (st.apps || []).length ? st.apps.map(a => `${a.role === 'tv' ? 'Customer TV' : 'Kitchen board'}: version ${a.version}${a.turned ? ', turned by the app' : ''}`).join(' · ') : 'None')),
+      E('p', 'muted small', st.last_kot_at ? 'If this stays old while orders are being taken, run "Check connection" from the Start menu of the PC that prints the KOT.' : 'Print one KOT from Petpooja to the "kds" printer. It should appear here within seconds.')));
   };
   const paint = () => {
     if (!ip) { body.replaceChildren(E('div', 'card', E('strong', null, 'No network address found'), E('p', 'muted', 'Connect this PC to the shop Wi-Fi or a LAN cable, then reload this page. Without a network the TV and the Petpooja printer cannot reach it.'))); return; }
@@ -245,10 +246,9 @@ async function screensPage(page) {
       link('App for Android tablets, phones and TVs', base + '/app', 'Full screen, without a browser. Scan the code with the tablet (or type the link), open the downloaded file and allow the installation. The app finds this PC by itself and asks once: kitchen board or customer TV. It updates itself from this PC. Works on Android TV and Google TV, not on Samsung or LG TVs.'),
       link('Customer TV', base + '/display', 'Type this into the TV browser once, or scan the code with a phone to try it. Then bookmark it.'),
       link('Kitchen board on other PCs, laptops and phones', base, 'Any device on the same Wi-Fi or LAN cable can open it.'),
-      E('div', 'card', E('strong', null, 'Petpooja printer that sends the orders here'),
-        E('div', 'kv', E('span', 'muted', 'Printer IP address'), E('span', 'addr', ip), E('span', 'muted', 'Port'), E('span', null, `${s.kot_port}  (port type: Raw / Standard TCP/IP)`), E('span', 'muted', 'Driver'), E('span', null, 'Generic / Text Only')),
-        E('div', 'row', copy(ip, 'IP address'), copy(kot, 'IP:port')),
-        E('p', 'muted small', 'In Windows: Add printer, TCP/IP port, enter the IP address and port above. In Petpooja, print the KOT to it as a second printer. This program only reads; it never prints.')),
+      E('div', 'card', E('strong', null, 'Petpooja on a second POS'),
+        E('p', 'muted', 'Run SmashBoard-Setup.exe on that PC and choose "Second POS". It adds the printer, finds this PC by itself and keeps every KOT until it has arrived here. Nothing has to be changed there when this address changes.'),
+        E('p', 'muted small', `A printer set up by hand needs this address and has to be corrected after every change: ${kot}, port type Raw, driver Generic / Text Only.`), E('div', 'row', copy(ip, 'IP address'))),
       E('div', 'card', E('strong', null, 'Is Petpooja on this same PC?'),
         E('p', 'muted', 'SmashBoard-Setup.exe already added the printer, with the name you chose ("SmashKDS" unless you changed it). Printer missing? Close Petpooja, open "Set up KOT printer" in the Start menu (or setup-printer.bat in the Smash Board folder), then open Petpooja again. It keeps working when this PC\'s address changes.'),
         E('p', 'muted small', 'In Petpooja, choose that printer for KOT (not Bill) and keep the paper printer as well. Setting it up by hand? Use 127.0.0.1 and untick "SNMP Status Enabled", or Windows can show the printer as offline and hold every KOT.')));
@@ -256,16 +256,15 @@ async function screensPage(page) {
   const head = [h('h1', null, 'Screens & Connection'), h('p', 'lead', 'The addresses the TV, other screens and the Petpooja printer use to reach this PC.')];
   if (s.ip_alert) {
     const a = s.ip_alert;
-    head.push(E('div', 'card alert', E('strong', null, `This PC's address changed: ${a.from} to ${a.to}`), E('p', null, 'Petpooja is probably still sending to the old address, and the TV is still opening the old link. Change the printer IP in Windows to the new one and update the TV bookmark (the codes below are already new).'),
-      E('div', 'row', btn('I have updated them', 'primary', async () => { await SB.api('POST', '/api/screens/ack', {}); if ($('ipAlert')) $('ipAlert').hidden = true; SB.renderSettings('screens'); }))));
+    head.push(E('div', 'card alert', E('strong', null, `This PC's address changed: ${a.from} to ${a.to}`), E('p', null, 'A printer on the second POS may still send to the old address. Install the newest Smash Board there ("Second POS"): it finds this PC by itself, now and after every later change. This message goes away when an order from there arrives.'),
+      E('div', 'row', btn('Done', 'primary', async () => { await SB.api('POST', '/api/screens/ack', {}); if ($('ipAlert')) $('ipAlert').hidden = true; SB.renderSettings('screens'); }))));
   }
   if (s.ips.length > 1) {
     const pick = E('div', 'row'); const buttons = s.ips.map(a => { const b = btn(a, a === ip ? 'primary sm' : 'sm', async () => { ip = a; buttons.forEach(([x, bb]) => bb.className = 'btn ' + (x === ip ? 'primary sm' : 'sm')); paint(); }); pick.append(b); return [a, b]; });
     head.push(E('div', 'card', E('strong', null, 'This PC has more than one network address'), E('p', 'muted', 'Choose the one on the same network as the TV and Petpooja (normally starts with 192.168). A virtual or VPN address will not work.'), pick));
   }
   page.append(...head, body, status,
-    E('div', 'card', E('strong', null, 'Keep the address from changing'), E('p', 'muted', 'Most routers hand out addresses that can change after a restart. Then the printer and the TV point at the wrong place. Fix it once:'),
-      E('ol', 'steps', E('li', null, 'Best: open the router page, find "DHCP reservation" or "Address reservation", and bind this PC to its current address.'), E('li', null, 'Or: in Windows, Network adapter > Properties > IPv4, set a fixed address outside the router\'s automatic range.'), E('li', null, 'If it ever changes anyway, this program notices at start-up and shows a warning on the kitchen board and on this page.'))));
+    E('div', 'card', E('strong', null, 'When this address changes'), E('p', 'muted', 'Routers hand out addresses that can change. The Android app and a second POS set up with SmashBoard-Setup.exe find this PC again by themselves. Only a link typed into a browser has to be typed again.')));
   paint(); paintStatus(s);
   const timer = setInterval(async () => { if (!page.isConnected) return clearInterval(timer); try { paintStatus(await SB.api('GET', '/api/screens')); } catch (e) {} }, 5000);
 }

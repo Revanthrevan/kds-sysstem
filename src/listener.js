@@ -10,7 +10,7 @@ function createKotListener(onJob, { idleMs = 1500, onError = e => console.error(
       clearTimeout(idle);
       const buf = Buffer.concat(chunks); chunks = [];
       if (!buf.length) return;
-      for (const job of splitJobs(buf)) { try { onJob(job); } catch (e) { onError(e); } }   // one bad job must not lose the others
+      for (const job of splitJobs(buf)) { try { onJob(job, sock.remoteAddress); } catch (e) { onError(e); } }   // one bad job must not lose the others
     };
     sock.on('data', d => { chunks.push(d); clearTimeout(idle); idle = setTimeout(flush, idleMs); });
     sock.on('end', flush); sock.on('close', flush);
