@@ -242,7 +242,7 @@ async function screensPage(page) {
     if (!ip) { body.replaceChildren(E('div', 'card', E('strong', null, 'No network address found'), E('p', 'muted', 'Connect this PC to the shop Wi-Fi or a LAN cable, then reload this page. Without a network the TV and the Petpooja printer cannot reach it.'))); return; }
     const base = `http://${ip}:${s.http_port}`, kot = `${ip}:${s.kot_port}`;
     body.replaceChildren(
-      link('App for Android tablets, phones and TVs', base + '/app', 'Full screen, without a browser. Scan the code with the tablet (or type the link), open the downloaded file and allow the installation. The app finds this PC by itself and asks once: kitchen board or customer TV. Works on Android TV and Google TV, not on Samsung or LG TVs.'),
+      link('App for Android tablets, phones and TVs', base + '/app', 'Full screen, without a browser. Scan the code with the tablet (or type the link), open the downloaded file and allow the installation. The app finds this PC by itself and asks once: kitchen board or customer TV. It updates itself from this PC. Works on Android TV and Google TV, not on Samsung or LG TVs.'),
       link('Customer TV', base + '/display', 'Type this into the TV browser once, or scan the code with a phone to try it. Then bookmark it.'),
       link('Kitchen board on other PCs, laptops and phones', base, 'Any device on the same Wi-Fi or LAN cable can open it.'),
       E('div', 'card', E('strong', null, 'Petpooja printer that sends the orders here'),

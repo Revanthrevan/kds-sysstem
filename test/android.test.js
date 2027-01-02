@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs'), path = require('path'), zlib = require('zlib');
 const { sourceHash } = require('../android/source-hash');
-const { startApi } = require('./helpers');
+const { startApi, seedOrder } = require('./helpers');
 
 const apk = fs.readFileSync(path.join(__dirname, '../public/SmashBoard.apk'));
 function unpack(name) {                         // finds one file in the zip through its list at the end
@@ -26,5 +26,18 @@ test('the main PC hands out the app at a short address, as an Android app', asyn
   try {
     const r = await fetch(api.base + '/app'); assert.equal(r.status, 200); assert.equal(r.headers.get('content-type'), 'application/vnd.android.package-archive');
     assert.equal(Buffer.from(await r.arrayBuffer()).equals(apk), true);
+  } finally { await api.close(); }
+});
+
+test('the app can see which version the main PC has, and is told to wait while the shop is busy', async () => {
+  const offer = JSON.parse(fs.readFileSync(path.join(__dirname, '../public/app.json'), 'utf8')), manifest = fs.readFileSync(path.join(__dirname, '../android/AndroidManifest.xml'), 'utf8');
+  assert.equal(offer.code, +manifest.match(/versionCode="(\d+)"/)[1]); assert.equal(offer.version, manifest.match(/versionName="([^"]+)"/)[1]);
+  assert.equal(offer.sha256, require('crypto').createHash('sha256').update(apk).digest('hex'));
+  const api = await startApi({ quietMs: 400 });
+  try {
+    const ask = async () => (await api.call('GET', '/api/app')).body;
+    assert.deepEqual(await ask(), { ...offer, quiet: false }, 'someone just logged in');
+    await new Promise(r => setTimeout(r, 450)); assert.equal((await ask()).quiet, true);
+    seedOrder(api.db); assert.equal((await ask()).quiet, false, 'a new order');
   } finally { await api.close(); }
 });

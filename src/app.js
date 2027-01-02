@@ -165,6 +165,7 @@ function createApp(db, opts = {}) {
   });
 
   // ---- new versions of the program ----
+  const appDir = opts.appDir || publicDir;         // where the Android app is
   const updater = updates.create(opts.updater);
   let lastTouch = 0;                               // the last tap on any screen; with the last KOT it tells whether the shop is quiet
   const autoUpdate = () => getSetting(db, 'auto_update', true) !== false;
@@ -175,6 +176,11 @@ function createApp(db, opts = {}) {
   route('POST', '/api/updates/check', 'admin', async () => updatesView(await updater.check()));
   route('POST', '/api/updates/install', 'admin', async c => { if (!updater.supported) throw bad('Updates work only on the main PC, installed with SmashBoard-Setup'); const v = await updater.install(); audit(db, c.user.name, 'update_start', 'settings', 'version', { from: v.version, to: v.latest }); updating(); return updatesView(v); });
   route('PUT', '/api/updates', 'admin', c => { setSetting(db, 'auto_update', c.body.auto === true); audit(db, c.user.name, 'settings_update', 'settings', 'auto_update', { auto: autoUpdate() }); return updatesView(updater.view()); });
+  // the Android app asks this every minute; quiet: it may replace itself now, by the same rule as this PC
+  route('GET', '/api/app', null, () => {
+    let offer; try { offer = JSON.parse(fs.readFileSync(path.join(appDir, 'app.json'), 'utf8')); } catch (e) { throw new HttpError(404, 'No app here'); }
+    return { ...offer, quiet: Date.now() - lastActivity() >= (opts.quietMs ?? updates.QUIET_MS) };
+  });
   const updateTick = async () => { const went = await updater.tick({ auto: autoUpdate(), lastActivity: lastActivity() }); if (went) { audit(db, 'system', 'update_start', 'settings', 'version', updater.view()); updating(); } return went; };
 
   route('GET', '/api/audit', 'admin', () => listAudit(db, { limit: 300 }));
@@ -275,8 +281,8 @@ function createApp(db, opts = {}) {
     if (url.pathname === '/app') { res.writeHead(302, { Location: '/SmashBoard.apk' }); return res.end(); }   // short enough to type on a TV
     if (url.pathname.startsWith('/api/')) { res.writeHead(404, { 'Content-Type': 'application/json' }); return res.end('{"error":"Not found"}'); }
     const file = url.pathname === '/' ? '/index.html' : url.pathname === '/display' ? '/display.html' : url.pathname;
-    const full = path.join(publicDir, path.normalize(file).replace(/^(\.\.[/\\])+/, ''));
-    if (!full.startsWith(publicDir)) { res.writeHead(403); return res.end(); }
+    const full = path.join(file === '/SmashBoard.apk' ? appDir : publicDir, path.normalize(file).replace(/^(\.\.[/\\])+/, ''));
+    if (!full.startsWith(publicDir) && !full.startsWith(appDir)) { res.writeHead(403); return res.end(); }
     fs.readFile(full, (err, data) => {
       if (err) { res.writeHead(404); return res.end('Not found'); }
       const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json', '.apk': 'application/vnd.android.package-archive' };

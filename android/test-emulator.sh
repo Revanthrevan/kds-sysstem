@@ -25,7 +25,8 @@ stop_pc() { kill $server; wait $server 2>/dev/null || true; }
 connected() { curl -sf http://127.0.0.1:3100/test | grep -q "\"$1\":[1-9]"; }
 open_app() { adb shell am start -W -n $app/.MainActivity > /dev/null; }
 healthy() { if adb logcat -d | grep -E "ANR in $app|Process: $app,"; then fail 'the app crashed or did not respond'; fi; echo 'ok    no crash, no hanging'; }
-on_top() { adb shell dumpsys activity activities | grep -E "ResumedActivity" | grep -q $app; }
+top() { adb shell dumpsys activity activities | grep -E 'ResumedActivity' | head -1 | grep -oE '[a-zA-Z0-9_.]+/[a-zA-Z0-9_.$]+' | head -1; }
+on_top() { top | grep -q "^$app/"; }
 
 for _ in $(seq 120); do
   kill -0 $emulator 2>/dev/null || { echo 'FAIL  the emulator stopped'; tail -30 "$work/emulator.log"; exit 1; }
@@ -47,14 +48,25 @@ open_app
 until_ok 'asks what this screen is for' 40 sees 'What is this screen for?'; shot 1-question
 if [ "$kind" = tv ]; then adb shell input keyevent DPAD_DOWN; sleep 1; adb shell input keyevent DPAD_CENTER; else tap 'Kitchen board'; fi      # the TV with its remote control only
 until_ok 'finds the main PC by itself and shows the page' 60 connected $role
-sleep 8; shot 2-page
+until_ok 'offers once to open and update by itself' 40 sees 'Open and update by itself?'; shot 2-offer
+if [ "$kind" = tv ]; then adb shell input keyevent DPAD_CENTER; else tap 'Set up'; fi
+page() { sleep 5; echo "info  page $1: $(top)"; shot "2-permission-$1"; if on_top; then fail "Android's page $1 did not open"; fi; }
+page 1; adb shell appops set $app SYSTEM_ALERT_WINDOW allow; adb shell input keyevent BACK
+page 2; adb shell appops set $app REQUEST_INSTALL_PACKAGES allow; adb shell input keyevent BACK
+sleep 3; on_top || open_app
+until_ok 'both permissions, then back to the page' 60 connected $role; sleep 5; shot 2-page
+adb shell settings put system accelerometer_rotation 0; adb shell settings put system user_rotation 1; sleep 4
+adb exec-out screencap -p > "$work/r.png"; [ "$(identify -format '%[fx:w>h]' "$work/r.png")" = 1 ] && echo 'ok    stays landscape when the device is turned' || { shot rotated; fail 'stays landscape when the device is turned'; }
+adb shell settings put system user_rotation 0
 if [ "$kind" = tv ]; then
   curl -s -X POST "http://127.0.0.1:3100/announce?id=1"
   until_ok 'the TV asks for the spoken sentence without a press' 30 connected spoken; sleep 3; shot 3-spoken
 fi
 adb shell dumpsys window | grep -q 'KEEP_SCREEN_ON' && echo 'ok    keeps the screen on' || fail 'keeps the screen on'
 
-adb shell input keyevent BACK; until_ok 'Back opens the menu' 20 sees 'Search for the main PC again'; shot 4-menu; adb shell input keyevent BACK
+adb shell input keyevent BACK; until_ok 'Back opens the menu' 20 sees 'Search for the main PC again'; shot 4-menu
+sees 'Update this app (now ' && ! sees 'Open and update by itself' && echo 'ok    the menu shows the app version and nothing left to set up' || fail 'menu'
+adb shell input keyevent BACK
 
 stop_pc; sleep 25; start_pc
 until_ok 'comes back after the main PC restarts' 60 connected $role
@@ -85,5 +97,22 @@ if [ "$kind" = tablet ]; then
   start_pc; tap 'Or type the address[^"]*'; sleep 2; adb shell input text 10.0.2.2; sleep 1; shot 7-typing; adb shell input keyevent ENTER
   until_ok 'connects to a typed address' 40 connected board
 fi
+healthy
+
+# Updating by itself. Two pretend versions with a key of their own, because the real key is not in this repository.
+stop_pc; adb uninstall $app > /dev/null; export KEYSTORE="$work/test.p12"
+for v in 100 101; do OUT_DIR="$work/v$v" VERSION_CODE=$v "$root/android/build.sh" > "$work/build.log" 2>&1 || { cat "$work/build.log"; exit 1; }; done
+code() { [ "$(adb shell dumpsys package $app | grep -oE 'versionCode=[0-9]+' | head -1 | cut -d= -f2)" = "$1" ]; }
+until_ok 'the older pretend version installs' 90 adb install "$work/v100/SmashBoard.apk"
+adb shell appops set $app SYSTEM_ALERT_WINDOW allow; adb shell appops set $app REQUEST_INSTALL_PACKAGES allow
+export APP_DIR="$work/v101"; start_pc; open_app; until_ok 'asks again after a new installation' 40 sees 'What is this screen for?'
+if [ "$kind" = tv ]; then adb shell input keyevent DPAD_DOWN; sleep 1; adb shell input keyevent DPAD_CENTER; else tap 'Kitchen board'; fi
+until_ok 'the older version shows the page' 60 connected $role
+sleep 75; code 100 && connected $role && echo 'ok    does not update while there are new orders' || fail 'does not update while there are new orders'
+stop_pc; QUIET_MS=0 start_pc
+until_ok 'updates by itself when the shop is quiet, without a question' 180 code 101
+until_ok 'opens again by itself' 40 on_top
+until_ok 'and shows the page again' 60 connected $role; sleep 5; shot 9-updated
+adb logcat -d | grep 'SmashBoard' | tail -5 | cut -c1-200 | sed 's/^/info  /'
 healthy
 echo "All app checks passed on the $kind."

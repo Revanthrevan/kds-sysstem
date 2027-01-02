@@ -1,17 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.smashboard" android:versionCode="1" android:versionName="1.0">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.smashboard" android:versionCode="2" android:versionName="1.1">
   <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="34" />
   <uses-permission android:name="android.permission.INTERNET" />
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-  <!-- only used if the person switches on "Open when this device starts": Android 10 and newer allow that only with this permission -->
+  <!-- the app installs its own new versions, from the main PC -->
+  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+  <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+  <!-- only used if the person switches on "Open and update by itself": Android 10 and newer allow that only with this permission -->
   <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
   <uses-feature android:name="android.software.leanback" android:required="false" />
   <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
   <!-- cleartext: the main PC is on the shop's own network and has no certificate -->
   <application android:label="Smash Board" android:icon="@mipmap/icon" android:banner="@drawable/banner" android:theme="@style/App"
       android:allowBackup="false" android:usesCleartextTraffic="true">
-    <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize"
+    <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:screenOrientation="sensorLandscape" android:windowSoftInputMode="adjustResize"
         android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|fontScale">
       <intent-filter>
         <action android:name="android.intent.action.MAIN" />
@@ -20,7 +23,8 @@
       </intent-filter>
     </activity>
     <receiver android:name=".BootReceiver" android:exported="true">
-      <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /></intent-filter>
+      <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /></intent-filter>
     </receiver>
+    <receiver android:name=".InstallReceiver" android:exported="false" />
   </application>
 </manifest>

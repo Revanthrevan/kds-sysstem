@@ -51,7 +51,7 @@ jobs:
   # The packed app on an Android tablet and on an Android TV
   android:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -62,7 +62,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
-      - run: sudo chmod 666 /dev/kvm && sudo apt-get update -q && sudo apt-get install -y -q imagemagick
+      - run: sudo chmod 666 /dev/kvm && sudo apt-get update -q && sudo apt-get install -y -q imagemagick aapt zipalign apksigner dalvik-exchange libandroid-23-java
       - run: android/test-emulator.sh ${{ matrix.kind }} '${{ matrix.image }}' ${{ matrix.device }}
   # The shop's PC installs what is published here, so only a version that passed every test is published, and each version only once.
   release:

@@ -55,7 +55,7 @@ import java.util.concurrent.Executors;
  */
 public final class MainActivity extends Activity {
   private static final String BOARD = "board", TV = "tv";
-  private static final int CHECK_MS = 10000, LOST_AFTER = 3;           // 3 checks without an answer: look for the PC at another address
+  private static final int CHECK_MS = 10000, LOST_AFTER = 3, OFFER_MS = 60000;           // 3 checks without an answer: look for the PC at another address
   private static final int INK = 0xFFFFFFFF, SOFT = 0xFFB6C0D1, ACCENT = 0xFF0A6FE8, PANEL = 0xFF243049;
 
   private final Handler main = new Handler(Looper.getMainLooper());
@@ -65,6 +65,8 @@ public final class MainActivity extends Activity {
   private WebView web;
   private View panel;                                                  // a question or a message over the page; null while the page is visible
   private boolean pageFailed, forgetHistory, visible;
+  private long askedOffer;                                             // when the main PC was last asked for a new version of this app
+  private int setupStep;                                               // which permission page comes next; 0: not setting up
   private int missed, searchId;                                        // searchId: an answer to an older search is ignored
 
   static SharedPreferences prefs(Context c) { return c.getSharedPreferences("app", MODE_PRIVATE); }
@@ -74,6 +76,9 @@ public final class MainActivity extends Activity {
     if (role == null) return false;
     return Build.VERSION.SDK_INT >= 29 ? Settings.canDrawOverlays(c) : TV.equals(role);
   }
+
+  /** After an update: Android 10 and newer let an app open itself only with this permission. */
+  static boolean mayReopen(Context c) { return prefs(c).getString("role", null) != null && (Build.VERSION.SDK_INT < 29 || Settings.canDrawOverlays(c)); }
 
   // ---------- life of the screen ----------
 
@@ -96,6 +101,7 @@ public final class MainActivity extends Activity {
   }
 
   @Override protected void onStart() { super.onStart(); visible = true; if (web != null) web.onResume(); main.post(check); }
+  @Override protected void onResume() { super.onResume(); if (setupStep > 0) nextSetupStep(); }
   @Override protected void onStop() { visible = false; main.removeCallbacks(check); if (web != null) web.onPause(); super.onStop(); }
   @Override protected void onDestroy() { searchId++; main.removeCallbacksAndMessages(null); worker.shutdownNow(); if (web != null) { root.removeView(web); web.destroy(); web = null; } super.onDestroy(); }
   @Override public void onWindowFocusChanged(boolean focused) { super.onWindowFocusChanged(focused); if (focused) fillScreen(); }
@@ -113,7 +119,7 @@ public final class MainActivity extends Activity {
   }
 
   @Override public void onBackPressed() {
-    if (panel != null && !pageFailed && role() != null && host() != null) { searchId++; hidePanel(); }
+    if (panel != null && !pageFailed && role() != null && host() != null) { searchId++; prefs.edit().putBoolean("asked", true).apply(); hidePanel(); }
     else if (panel == null && web != null && web.canGoBack()) web.goBack();
     else if (role() == null) super.onBackPressed();
     else showMenu();
@@ -140,6 +146,7 @@ public final class MainActivity extends Activity {
         if (pageFailed) return;
         if (forgetHistory) { forgetHistory = false; v.clearHistory(); }
         hidePanel();
+        offerSetup();
       }
       // Android 8 and newer: the page's process ran out of memory. Without this the whole app would close.
       public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail detail) {
@@ -176,6 +183,7 @@ public final class MainActivity extends Activity {
           useShopNetwork();
           final boolean there = Finder.answers(host, 3000);
           missed = there ? 0 : missed + 1;
+          if (there) lookForUpdate(host);
           final List<String> found = missed >= LOST_AFTER ? Finder.search() : null;
           main.post(new Runnable() {
             @Override public void run() {
@@ -191,6 +199,65 @@ public final class MainActivity extends Activity {
       });
     }
   };
+
+  // ---------- new versions of this app ----------
+
+  /** On the background thread. Installs by itself only when the main PC says that nothing is going on in the shop. */
+  private void lookForUpdate(String host) {
+    long now = android.os.SystemClock.elapsedRealtime();
+    if (askedOffer != 0 && now - askedOffer < OFFER_MS) return;
+    askedOffer = now;
+    if (!Updater.mayUpdateAlone(this)) return;
+    try {
+      Updater.Offer offer = Updater.ask(host);
+      if (offer.code > Updater.installedCode(this) && offer.quiet && offer.code != prefs.getInt("refused", 0)) Updater.install(this, host, offer, true);
+    } catch (Exception e) { android.util.Log.w("SmashBoard", "update", e); }      // tried again later
+  }
+
+  private void updateNow() {
+    final String host = host();
+    if (host == null) return;
+    if (!Updater.mayInstall(this)) { openSettings("android.settings.MANAGE_UNKNOWN_APP_SOURCES", "Switch it on for Smash Board, press Back, and choose the update again"); return; }
+    Toast.makeText(this, "Looking for a new version", Toast.LENGTH_SHORT).show();
+    worker.execute(new Runnable() {
+      @Override public void run() {
+        String say;
+        try {
+          Updater.Offer offer = Updater.ask(host);
+          if (offer.code <= Updater.installedCode(MainActivity.this)) say = "This is the newest app (" + Updater.installedVersion(MainActivity.this) + ")";
+          else { say = mayReopen(MainActivity.this) ? "Updating. Smash Board opens again by itself." : "Updating. Then open Smash Board again."; Updater.install(MainActivity.this, host, offer, Updater.mayUpdateAlone(MainActivity.this)); }
+        } catch (Exception e) { android.util.Log.w("SmashBoard", "update", e); say = "No new version could be loaded from the main PC"; }
+        final String text = say;
+        main.post(new Runnable() { @Override public void run() { Toast.makeText(MainActivity.this, text, Toast.LENGTH_LONG).show(); } });
+      }
+    });
+  }
+
+  private boolean aloneReady() { return Build.VERSION.SDK_INT >= 31 ? Updater.mayUpdateAlone(this) : Build.VERSION.SDK_INT < 29 || Settings.canDrawOverlays(this); }
+  private String aloneName() { return Build.VERSION.SDK_INT >= 31 ? "Open and update by itself" : "Open when this device starts"; }
+
+  /** Once, on the first start: both permissions in one go. */
+  private void offerSetup() {
+    if (prefs.getBoolean("asked", false) || aloneReady()) return;
+    LinearLayout box = showPanel(aloneName() + "?", "Android shows a page for each permission. Switch on Smash Board there and press Back. You do this once.", false);
+    addButton(box, "Set up", true, new Runnable() { @Override public void run() { startSetup(); } });
+    addButton(box, "Not now", false, new Runnable() { @Override public void run() { prefs.edit().putBoolean("asked", true).apply(); hidePanel(); } });
+  }
+
+  private void startSetup() { prefs.edit().putBoolean("asked", true).apply(); hidePanel(); setupStep = 1; nextSetupStep(); }
+
+  private void nextSetupStep() {
+    int step = setupStep++;
+    if (step == 1 && !Settings.canDrawOverlays(this)) { if (openSettings(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "1. Switch on Smash Board, then press Back")) return; step = setupStep++; }
+    if (step <= 2 && Build.VERSION.SDK_INT >= 31 && !Updater.mayInstall(this)) { setupStep = 3; if (openSettings("android.settings.MANAGE_UNKNOWN_APP_SOURCES", "2. Switch on Smash Board, then press Back")) return; }
+    setupStep = 0;
+    Toast.makeText(this, aloneReady() ? "Done. Smash Board now does this by itself." : "Not switched on. You can try again with the Back button.", Toast.LENGTH_LONG).show();
+  }
+
+  private boolean openSettings(String page, String help) {
+    try { startActivity(new Intent(page, Uri.parse("package:" + getPackageName()))); Toast.makeText(this, help, Toast.LENGTH_LONG).show(); return true; }
+    catch (ActivityNotFoundException e) { Toast.makeText(this, "This device has no such page. Look in its Settings > Apps > Special access.", Toast.LENGTH_LONG).show(); return false; }
+  }
 
   /** With mobile data on and a Wi-Fi without internet, Android would send everything to mobile data, where the main PC does not exist. */
   private void useShopNetwork() {
@@ -288,18 +355,12 @@ public final class MainActivity extends Activity {
     final boolean tv = TV.equals(role());
     names.add(tv ? "Change to kitchen board" : "Change to customer TV"); jobs.add(new Runnable() { @Override public void run() { setRole(tv ? BOARD : TV); } });
     names.add("Search for the main PC again"); jobs.add(new Runnable() { @Override public void run() { search(); } });
-    if (Build.VERSION.SDK_INT >= 29 && !opensAtStart(this)) { names.add("Open when this device starts"); jobs.add(new Runnable() { @Override public void run() { allowOpeningAtStart(); } }); }
+    if (!aloneReady()) { names.add(aloneName()); jobs.add(new Runnable() { @Override public void run() { startSetup(); } }); }
+    names.add("Update this app (now " + Updater.installedVersion(this) + ")"); jobs.add(new Runnable() { @Override public void run() { updateNow(); } });
     names.add("Close Smash Board"); jobs.add(new Runnable() { @Override public void run() { finish(); } });
     new AlertDialog.Builder(this).setTitle("Smash Board").setItems(names.toArray(new String[0]), new DialogInterface.OnClickListener() {
       @Override public void onClick(DialogInterface d, int i) { jobs.get(i).run(); }
     }).show();
-  }
-
-  private void allowOpeningAtStart() {
-    try {
-      startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())));
-      Toast.makeText(this, "Switch it on for Smash Board, then press Back", Toast.LENGTH_LONG).show();
-    } catch (ActivityNotFoundException e) { Toast.makeText(this, "This device does not allow it. Open the app by hand after switching on.", Toast.LENGTH_LONG).show(); }
   }
 
   // ---------- building the panel ----------
