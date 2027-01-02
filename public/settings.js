@@ -284,6 +284,7 @@ async function displayPage(page) {
   const msgs = h('textarea', 'in'); msgs.rows = 5; msgs.value = (c.messages || []).join('\n'); msgs.style.cssText = 'width:100%;font:inherit';
   const secs = inp(c.banner_seconds, { type: 'number', min: 3, max: 60 });
   const colsI = inp(c.columns, { type: 'number', min: 2, max: 8 }), rowsI = inp(c.rows, { type: 'number', min: 1, max: 8 }), srow = inp(c.scroll_row_seconds, { type: 'number', min: 2, max: 30 }), spause = inp(c.scroll_pause_seconds, { type: 'number', min: 1, max: 20 }), adis = inp(c.auto_dispatch_minutes, { type: 'number', min: 0, max: 15 });
+  const aclr = h('select', 'in'); [[0, 'Never'], [60, 'After 1 hour'], [120, 'After 2 hours'], [180, 'After 3 hours'], [360, 'After 6 hours']].forEach(([v, t]) => { const o = h('option', null, t); o.value = v; aclr.append(o); }); aclr.value = String(c.auto_clear_minutes || 0);
   const wave = inp(c.wave_minutes, { type: 'number', min: 1, max: 30 }), hand = inp(c.handover_minutes, { type: 'number', min: 0, max: 10 });
   const vOn = chk(c.voice.enabled, 'Voice announcements on (off = the Announce button rings nothing)');
   const vReady = chk(c.voice.on_ready, 'Also announce by itself when an order is marked Ready (off: only the Announce button speaks)');
@@ -303,14 +304,15 @@ async function displayPage(page) {
     E('div', 'card form', E('strong', null, 'Many orders'), E('p', 'muted', 'The TV shows this many numbers per row and rows at once. When there are more, it scrolls down slowly, rests, then glides quickly back to the top. A number that just turned ready is brought into view.'),
       lab('Numbers per row (2 to 8)', colsI), lab('Rows on screen (1 to 8)', rowsI), lab('Seconds the slow scroll takes per row', srow), lab('Seconds to rest at the top and the bottom', spause)),
     E('div', 'card form', E('strong', null, 'Dispatch'), E('p', 'muted', 'When every item switch of an order is on, the order is READY: its number turns green on the TV and the voice calls it. The kitchen then presses Dispatch. If nobody does, it is dispatched by itself after this many minutes.'),
-      lab('Automatic dispatch after (minutes, 0 = never)', adis)),
+      lab('Automatic dispatch after (minutes, 0 = never)', adis),
+      lab('Clear orders nobody finished on the board', aclr), E('p', 'muted small', 'For orders that were served without pressing Ready. They leave the board and the TV by themselves.')),
     E('div', 'card form', E('strong', null, 'Waiting time'), E('p', 'muted', 'The estimate learns from the orders your kitchen really finished. These numbers are only the starting guess for the first few orders.'),
       lab('Minutes for one round of dosas on the tawas', wave), lab('Minutes to pack and hand over', hand)),
     E('div', 'card form', E('strong', null, 'Voice'), vOn.label, vReady.label, lab('Speed', rate), lab('Voice', gender), lab('Language code (en-IN, en-GB, hi-IN, kn-IN…)', lang), lab('Times to repeat (1 to 3)', rep), lab('What it says for one number. Keep {n} where the number goes', tpl), lab('What it says when several numbers are announced together. {n} becomes every number one by one, like "1 2, 1 5 and 2 1"', tplMany),
       E('div', 'row', btn('Test on the TV', '', async () => { await SB.api('POST', '/api/display/test', {}); SB.toast('Sent: the TV shows 0 and says it'); }), E('span', 'muted small', 'Shows number 0 on the TV for a few seconds and speaks it. If nothing is heard, press OK on the TV remote once.')),
       E('p', 'muted', 'The voice is made by the TV\'s browser; if the TV cannot speak, the kitchen PC makes it with its Windows voices and the TV plays it (run test-voice.bat to check). The exact male or female sound depends on the voices installed. Someone must press OK on the TV remote once after the page opens, otherwise browsers keep the sound off.')),
     btn('Save', 'primary', async () => {
-      await SB.api('PUT', '/api/display', { messages: msgs.value.split('\n'), banner_seconds: +secs.value, columns: +colsI.value, rows: +rowsI.value, scroll_row_seconds: +srow.value, scroll_pause_seconds: +spause.value, auto_dispatch_minutes: +adis.value, wave_minutes: +wave.value, handover_minutes: +hand.value, show_wait: showWait.box.checked,
+      await SB.api('PUT', '/api/display', { messages: msgs.value.split('\n'), banner_seconds: +secs.value, columns: +colsI.value, rows: +rowsI.value, scroll_row_seconds: +srow.value, scroll_pause_seconds: +spause.value, auto_dispatch_minutes: +adis.value, auto_clear_minutes: +aclr.value, wave_minutes: +wave.value, handover_minutes: +hand.value, show_wait: showWait.box.checked,
         voice: { enabled: vOn.box.checked, on_ready: vReady.box.checked, rate: +rate.value, gender: gender.value, repeat: +rep.value, template: tpl.value, template_many: tplMany.value, lang: lang.value } });
       SB.toast('Saved. The TV updates by itself.');
     }));

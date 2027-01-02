@@ -1,1 +1,1 @@
-{ "name": "smash-board", "version": "1.6.0", "private": true, "scripts": { "start": "node server.js", "test": "node --test --test-timeout=15000 test/*.test.js" }, "engines": { "node": ">=22.5" } }
+{ "name": "smash-board", "version": "1.6.1", "private": true, "scripts": { "start": "node server.js", "test": "node --test --test-timeout=15000 test/*.test.js" }, "engines": { "node": ">=22.5" } }

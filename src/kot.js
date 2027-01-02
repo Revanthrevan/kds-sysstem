@@ -173,4 +173,21 @@ function splitJobs(buf) {
   return parts;
 }
 
-module.exports = { splitJobs, isKot, parseKot, decodeSlip, toText, parseColumns };
+// When was this KOT printed? Petpooja writes "02/01/27 15:04" on it (day first). A KOT that waited in a print queue arrives late, and it is as old
+// as its print. Anything odd (no time, the future, older than a week) counts as printed now. Without AM or PM the later of both readings is taken,
+// so a 12-hour clock can never make a new order look old.
+const LATE_MS = 5 * 60000, WEEK_MS = 7 * 86400000;
+function printedAt(lines, now = Date.now()) {
+  for (const l of lines || []) {
+    const m = l.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2}|\d{4})[\s,]+(\d{1,2}):(\d{2})(?::\d{2})?\s*([ap]m)?\b/i); if (!m) continue;
+    const day = +m[1], month = +m[2], year = +m[3] % 100 + 2000, half = (m[6] || '').toLowerCase(); let hour = +m[4];
+    if (half) hour = hour % 12 + (half === 'pm' ? 12 : 0);
+    const at = h => new Date(year, month - 1, day, h, +m[5]).getTime(), d = new Date(year, month - 1, day);
+    if (d.getMonth() !== month - 1 || hour > 23 || +m[5] > 59) return now;
+    let t = at(hour); if (!half && hour <= 12 && at(hour % 12 + 12) <= now + LATE_MS) t = at(hour % 12 + 12);
+    return now - t > LATE_MS && now - t < WEEK_MS ? t : now;
+  }
+  return now;
+}
+
+module.exports = { printedAt, splitJobs, isKot, parseKot, decodeSlip, toText, parseColumns };

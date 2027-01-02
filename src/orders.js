@@ -1,12 +1,13 @@
 // Orders read from Petpooja KOTs. Stored in the database so they survive a restart.
 const { all, get, run, tx, bad } = require('./db');
 const { matcher } = require('./menu');
+const { printedAt } = require('./kot');
 
 function ingest(db, parsed) {
   return tx(db, () => {
-    const find = matcher(db);
-    const oid = Number(run(db, `INSERT INTO orders(kot_no, token, customer, table_no, order_type, received_at, image, unreadable, source_lines, raw, external_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
-      parsed.kotNo, parsed.token, parsed.customer, parsed.table, parsed.type, Date.now(), parsed.image || null, parsed.unreadable ? 1 : 0, JSON.stringify(parsed.lines || []), parsed.raw || null, parsed.externalId || null).lastInsertRowid);
+    const find = matcher(db), now = Date.now();
+    const oid = Number(run(db, `INSERT INTO orders(kot_no, token, customer, table_no, order_type, received_at, image, unreadable, source_lines, raw, external_id, arrived_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+      parsed.kotNo, parsed.token, parsed.customer, parsed.table, parsed.type, parsed.externalId ? now : printedAt(parsed.lines, now), parsed.image || null, parsed.unreadable ? 1 : 0, JSON.stringify(parsed.lines || []), parsed.raw || null, parsed.externalId || null, now).lastInsertRowid);
     for (const it of parsed.items || []) {
       // "Khali Dosa (2pc)" is one order but two dosas on the tawa: the kitchen counts dosas, so the quantity is multiplied by the pieces of that variety
       const mid = find(it.name), mi = mid ? get(db, 'SELECT settings FROM menu_items WHERE id = ?', mid) : null, pcs = mi && mi.settings ? (JSON.parse(mi.settings).pieces || 1) : 1;
@@ -125,6 +126,15 @@ function recall(db, id, now = Date.now()) {
 }
 
 // orders nobody finished for hours: they were served long ago. They leave the board and count as done at their own time, so the waiting times stay right.
+// open orders saved by a version that took the arrival for the order time
+const fixTimes = db => tx(db, () => { for (const o of all(db, "SELECT id, received_at, source_lines FROM orders WHERE status = 'open' AND arrived_at IS NULL AND external_id IS NULL"))
+  run(db, 'UPDATE orders SET received_at = ?, arrived_at = ? WHERE id = ?', printedAt(JSON.parse(o.source_lines), o.received_at), o.received_at, o.id); });
+
+// Orders nobody finished on the board leave it by themselves after `minutes` (0 = never). One the customer asked for later stays, and so does one
+// that arrived less than half an hour ago: a PC with a wrong clock must never hide a new order.
+const clearForgotten = (db, now, minutes) => minutes > 0 ? run(db, `UPDATE orders SET status = 'done', done_at = COALESCE(ready_at, received_at)
+  WHERE status = 'open' AND held = 0 AND received_at < ? AND COALESCE(arrived_at, received_at) < ?`, now - minutes * 60000, now - 30 * 60000).changes : 0;
+
 const countOld = (db, before) => get(db, `SELECT COUNT(*) AS n FROM orders WHERE status = 'open' AND received_at < ?`, before).n;
 const clearOld = (db, before) => run(db, `UPDATE orders SET status = 'done', done_at = COALESCE(ready_at, received_at) WHERE status = 'open' AND received_at < ?`, before).changes;
 
@@ -138,4 +148,4 @@ function dueForDispatch(db, now, minutes) {
 const unmapped = db => all(db, `SELECT oi.raw_name, SUM(oi.qty) AS qty FROM order_items oi JOIN orders o ON o.id = oi.order_id
   WHERE o.status = 'open' AND oi.ready = 0 AND oi.menu_item_id IS NULL GROUP BY oi.raw_name ORDER BY MIN(oi.id)`);
 
-module.exports = { isOpen, byExternal, ingest, shape, openOrders, setItemReady, readyItem, moveItems, markAllReady, markDone, cancel, hold, recent, recall, dueForDispatch, unmapped, countOld, clearOld };
+module.exports = { isOpen, byExternal, ingest, shape, openOrders, setItemReady, readyItem, moveItems, markAllReady, markDone, cancel, hold, recent, recall, dueForDispatch, unmapped, countOld, clearOld, fixTimes, clearForgotten };

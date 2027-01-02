@@ -91,11 +91,17 @@ test('old orders: cleared on request only, newer ones stay, and the waiting time
   const api = await startApi(), { run, get } = require('../src/db');
   const old = seedOrder(api.db, undefined, 1), fresh = seedOrder(api.db, undefined, 2), then = Date.now() - 42 * 3600000;
   run(api.db, 'UPDATE orders SET received_at = ? WHERE id = ?', then, old.id);
-  assert.equal((await api.call('GET', '/api/state')).body.old_orders, 1);
+  const ages = async () => (await api.call('GET', '/api/state')).body.open_by_age.map(a => a.count);
+  assert.deepEqual(await ages(), [1, 1, 1, 2]);
   assert.equal((await api.call('POST', '/clear-old', {})).body.cleared, 1);
   assert.deepEqual(require('../src/orders').openOrders(api.db).map(o => o.id), [fresh.id]);
   const row = get(api.db, 'SELECT status, done_at FROM orders WHERE id = ?', old.id); assert.equal(row.status, 'done'); assert.equal(row.done_at, then);
-  assert.equal((await api.call('GET', '/api/state')).body.old_orders, 0); assert.equal((await api.call('POST', '/clear-old', {})).body.cleared, 0);
+  assert.deepEqual(await ages(), [0, 0, 0, 1]); assert.equal((await api.call('POST', '/clear-old', {})).body.cleared, 0);
+  run(api.db, 'UPDATE orders SET received_at = ? WHERE id = ?', Date.now() - 45 * 60000, fresh.id); const now = seedOrder(api.db, undefined, 3);
+  assert.equal((await api.call('POST', '/clear-old', { minutes: 7 })).status, 400);
+  assert.equal((await api.call('POST', '/clear-old', { minutes: 60 })).body.cleared, 0); assert.equal((await api.call('POST', '/clear-old', { minutes: 30 })).body.cleared, 1);
+  assert.deepEqual(require('../src/orders').openOrders(api.db).map(o => o.id), [now.id]);
+  assert.equal((await api.call('POST', '/clear-old', { minutes: 0 })).body.cleared, 1, 'everything');
   await api.close();
 });
 
@@ -104,4 +110,33 @@ test('the Android app says which version it is', async () => {
   await fetch(api.base + '/ping?app=1.2&role=tv&turned=0'); await fetch(api.base + '/ping?app=<b>&role=tv');
   assert.deepEqual((await api.call('GET', '/api/screens', null, api.admin)).body.apps, [{ version: '1.2', role: 'tv', turned: false }]);
   await api.close();
+});
+
+test('a KOT that waited in a print queue is as old as its print; a wrong or missing time never makes a new order old', () => {
+  const { printedAt } = require('../src/kot'), at = (...a) => new Date(...a).getTime(), now = at(2027, 0, 2, 15, 38);
+  assert.equal(printedAt(['KOT - 5', '02/01/27 12:10'], now), at(2027, 0, 2, 12, 10));
+  assert.equal(printedAt(['01/01/27 20:15'], now), at(2027, 0, 1, 20, 15), 'yesterday');
+  assert.equal(printedAt(['02/01/27 03:35 PM'], now), now, 'just now'); assert.equal(printedAt(['02/01/2027 11:05 AM'], now), at(2027, 0, 2, 11, 5));
+  assert.equal(printedAt(['02/01/27 03:36'], now), now, 'a 12-hour clock without PM');
+  for (const odd of ['02/01/27 15:34', '02/01/27 18:00', '01/02/27 15:00', '12/12/26 10:00', '31/02/27 10:00', '02/01/27 25:99', 'Masala Dosa']) assert.equal(printedAt([odd], now), now, odd);
+});
+
+test('orders nobody finished: cleared by themselves when switched on, but never a new one, whatever its clock says', async () => {
+  const api = await startApi(), { run } = require('../src/db'), orders = require('../src/orders'), ids = () => orders.openOrders(api.db).map(o => o.id);
+  const [old, held, skewed, fresh] = [1, 2, 3, 4].map(k => seedOrder(api.db, undefined, k).id), HOUR = 3600000, then = Date.now() - 4 * HOUR;
+  run(api.db, 'UPDATE orders SET received_at = ?, arrived_at = ? WHERE id IN (?, ?)', then, then, old, held); run(api.db, 'UPDATE orders SET held = 1 WHERE id = ?', held);
+  run(api.db, 'UPDATE orders SET received_at = ? WHERE id = ?', then, skewed);
+  api.app.autoDispatch(); assert.deepEqual(ids(), [old, held, skewed, fresh], 'off at first');
+  assert.equal((await api.call('PUT', '/api/display', { auto_clear_minutes: 5 }, api.admin)).status, 400);
+  assert.equal((await api.call('PUT', '/api/display', { auto_clear_minutes: 180 }, api.admin)).status, 200);
+  api.app.autoDispatch(); assert.deepEqual(ids(), [held, skewed, fresh]);
+  await api.close();
+});
+
+test('open orders saved by an older version get the time on their KOT', () => {
+  const { freshDb } = require('./helpers'), { run, get } = require('../src/db'), orders = require('../src/orders'), db = freshDb();
+  const o = seedOrder(db, undefined, 1), now = new Date(2027, 0, 2, 15, 0).getTime();
+  run(db, 'UPDATE orders SET received_at = ?, arrived_at = NULL, source_lines = ? WHERE id = ?', now, JSON.stringify(['02/01/27 10:30']), o.id);
+  orders.fixTimes(db); orders.fixTimes(db);
+  const r = get(db, 'SELECT received_at, arrived_at FROM orders WHERE id = ?', o.id); assert.equal(r.received_at, new Date(2027, 0, 2, 10, 30).getTime()); assert.equal(r.arrived_at, now);
 });

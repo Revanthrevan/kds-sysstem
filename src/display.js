@@ -11,6 +11,7 @@ const DEFAULTS = {
   scroll_row_seconds: 6,    // seconds the slow scroll takes per row
   scroll_pause_seconds: 3,  // rest at the top and at the bottom
   auto_dispatch_minutes: 3, // a ready order is dispatched by itself after this long (0 = never)
+  auto_clear_minutes: 0,    // an order nobody finished on the board leaves it by itself after this long (0 = never)
   wave_minutes: 4,          // starting guess for one round of dosas, until the kitchen has history
   handover_minutes: 1,      // starting guess for packing and handing over
   show_wait: true,          // header chip: how long a new order would wait right now
@@ -33,6 +34,7 @@ function saveConfig(db, actor, body) {
   }
   const num = (k, lo, hi, label) => { if (body[k] === undefined) return; const n = Number(body[k]); if (!Number.isFinite(n) || n < lo || n > hi) throw bad(`${label} must be between ${lo} and ${hi}`); out[k] = n; };
   num('banner_seconds', 3, 60, 'Seconds per message'); num('auto_dispatch_minutes', 0, 15, 'Auto-dispatch minutes');
+  if (body.auto_clear_minutes !== undefined) { if (![0, 60, 120, 180, 360].includes(body.auto_clear_minutes)) throw bad('Choose when unfinished orders are cleared'); out.auto_clear_minutes = body.auto_clear_minutes; }
   num('wave_minutes', 1, 30, 'Minutes per round of dosas'); num('columns', 2, 8, 'Numbers per row'); num('rows', 1, 8, 'Rows'); num('scroll_row_seconds', 2, 30, 'Seconds per row'); num('scroll_pause_seconds', 1, 20, 'Pause seconds'); num('handover_minutes', 0, 10, 'Handover minutes');
   if (body.show_wait !== undefined) out.show_wait = body.show_wait !== false;
   if (body.voice) {

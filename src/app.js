@@ -22,9 +22,9 @@ const { createSpeaker } = require('./speaker');
 const petpooja = require('./petpooja');
 const kotslip = require('./kotslip');
 
-const BUILD = 15;   // the pages compare this with their own number: a page newer than the running program tells the person to restart it
+const BUILD = 16;   // the pages compare this with their own number: a page newer than the running program tells the person to restart it
 
-const OLD_MS = 3 * 3600000;   // an open order older than this was served long ago
+const OLD_MIN = [180, 60, 30, 0];   // Tools > Clear orders: older than this many minutes (0 = every open order)
 
 function createApp(db, opts = {}) {
   const publicDir = opts.publicDir || path.join(__dirname, '..', 'public');
@@ -36,6 +36,8 @@ function createApp(db, opts = {}) {
   const readyVoice = (oid, was) => { if (!was && isReady(oid)) speaker.press(oid, labelOf(oid), { byReady: true }); };   // only speaks when "also announce when marked ready" is on
   const refresh = topic => send('refresh', { topic });
   const update = oid => { const o = orders.shape(db, oid); if (o && !o.done) send('update', o); };      // one order changed: every board redraws it
+  const before = minutes => minutes ? Date.now() - minutes * 60000 : Number.MAX_SAFE_INTEGER;
+  orders.fixTimes(db);
   const updateAll = () => send('orders', orders.openOrders(db));                                        // the menu or the tawas changed
   const deps = { send: opts.sender, kotPort: opts.kotPort || 9100 };
   const voice = speech.create(opts.speechEngine);   // sound files for TVs that cannot speak by themselves
@@ -71,7 +73,7 @@ function createApp(db, opts = {}) {
     const r = display.saveConfig(db, c.user.name, c.body || {}); send('refresh', { topic: 'display' }); return r; });
   // lets the admin hear and see how an announcement looks on the TV (number 0)
   route('POST', '/api/display/test', 'admin', () => { send('announce', { id: 0, label: '0' }); speaker.press('test', '0'); return { ok: true }; });
-  route('GET', '/api/state', null, () => ({ build: BUILD, outlet_name: getSetting(db, 'outlet_name', ''), time: Date.now(), ip_alert: screens.ipAlert(db), old_orders: orders.countOld(db, Date.now() - OLD_MS), slip_details: getSetting(db, 'slip_allow_details', false) === true, perms: auth.perms(db) }));
+  route('GET', '/api/state', null, () => ({ build: BUILD, outlet_name: getSetting(db, 'outlet_name', ''), time: Date.now(), ip_alert: screens.ipAlert(db), open_by_age: OLD_MIN.map(m => ({ minutes: m, count: orders.countOld(db, before(m)) })), slip_details: getSetting(db, 'slip_allow_details', false) === true, perms: auth.perms(db) }));
   // screens and connection: the links other screens need, the printer address, and whether orders are arriving
   route('GET', '/api/screens', 'admin', () => {
     const live = [...clients], now = Date.now();
@@ -238,9 +240,11 @@ function createApp(db, opts = {}) {
     if (!o) throw new HttpError(404, 'Not found');
     send('order', o); refresh('production'); audit(db, 'kitchen screen', 'order_recall', 'order', o.id, null); return o;
   });
-  route('POST', '/clear-old', null, () => {
-    const cleared = orders.clearOld(db, Date.now() - OLD_MS);
-    if (cleared) { audit(db, 'kitchen screen', 'orders_clear_old', 'order', null, { cleared }); updateAll(); refresh('production'); }
+  route('POST', '/clear-old', null, c => {
+    const minutes = c.body && c.body.minutes !== undefined ? c.body.minutes : OLD_MIN[0];
+    if (!OLD_MIN.includes(minutes)) throw new HttpError(400, 'Choose how old the orders are');
+    const cleared = orders.clearOld(db, before(minutes));
+    if (cleared) { audit(db, 'kitchen screen', 'orders_clear_old', 'order', null, { cleared, minutes }); updateAll(); refresh('production'); }
     return { cleared };
   });
   // id: stays the same when the address changes. The Android app says here which version it is (Settings > Screens & Connection shows it).
@@ -420,7 +424,9 @@ function createApp(db, opts = {}) {
     for (const oid of orders.dueForDispatch(db, now, display.config(db).auto_dispatch_minutes)) {
       if (dispatch(oid)) { done.push(oid); audit(db, 'system', 'auto_dispatch', 'order', oid, null); }
     }
-    if (done.length) refresh('production');
+    const cleared = orders.clearForgotten(db, now, display.config(db).auto_clear_minutes);
+    if (cleared) { audit(db, 'system', 'orders_auto_clear', 'order', null, { cleared }); updateAll(); }
+    if (done.length || cleared) refresh('production');
     return done;
   }
 

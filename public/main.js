@@ -51,6 +51,21 @@ $('corner').addEventListener('click', async () => {
   try { await SB.login('admin'); location.hash = '#/settings/menu'; } catch (e) { /* cancelled */ }
 });
 
+// orders that were served but never finished on the board: first how old, then a question
+const AGES = { 180: 'older than 3 hours', 60: 'older than 1 hour', 30: 'older than 30 minutes', 0: 'all open orders' };
+function clearOrders(ages) {
+  const box = SB.modal({ title: 'Which orders should be cleared?', build: body => {
+    for (const { minutes, count } of ages) {
+      const b = h('button', 'btn', `${AGES[minutes][0].toUpperCase()}${AGES[minutes].slice(1)}: ${count}`); b.type = 'button'; b.disabled = !count; b.style.cssText = 'display:block;width:100%;margin-bottom:12px';
+      b.addEventListener('click', async () => {
+        box.close();
+        if (!await SB.confirm({ title: `Clear ${count} order${count === 1 ? '' : 's'}?`, message: minutes ? `Every order ${AGES[minutes]} leaves the board and the TV. Newer orders stay. This cannot be undone.` : 'Every order leaves the board and the TV, also the ones being made now. This cannot be undone.', ok: 'Clear', danger: true })) return;
+        try { const n = (await SB.api('POST', '/clear-old', { minutes })).cleared; SB.toast(`${n} order${n === 1 ? '' : 's'} cleared`); } catch (e) { SB.toast(e.message); }
+      }); body.append(b);
+    }
+  }, actions: [{ label: 'Cancel', close: true }] });
+}
+
 // employee tools: printing a slip, and what the admin switched on
 $('toolsBtn').addEventListener('click', () => {
   const E2 = (t, c, ...k) => { const e = h(t, c); k.flat().forEach(x => x != null && e.append(x.nodeType ? x : document.createTextNode(x))); return e; };
@@ -62,13 +77,10 @@ $('toolsBtn').addEventListener('click', () => {
       fs.addEventListener('click', () => { tools.close(); (document.fullscreenElement ? document.exitFullscreen() : root.requestFullscreen()).catch(() => SB.toast('This browser does not allow full screen')); }); body.append(fs);
     }
     const st = await SB.api('GET', '/api/state'); SB.perms = st.perms;
-    if (st.old_orders) {
-      const many = `${st.old_orders} old order${st.old_orders === 1 ? '' : 's'}`, b = h('button', 'btn', `Clear ${many}`); b.type = 'button'; b.style.cssText = pr.style.cssText;
-      b.addEventListener('click', async () => {
-        tools.close();
-        if (!await SB.confirm({ title: `Clear ${many}?`, message: 'Every order older than 3 hours leaves the board and the TV. Newer orders stay. This cannot be undone.', ok: 'Clear', danger: true })) return;
-        try { SB.toast(`${(await SB.api('POST', '/clear-old', {})).cleared} old orders cleared`); } catch (e) { SB.toast(e.message); }
-      }); body.prepend(b);
+    const open = st.open_by_age.at(-1).count;
+    if (open) {
+      const b = h('button', 'btn', `Clear orders (${open} open)`); b.type = 'button'; b.style.cssText = pr.style.cssText;
+      b.addEventListener('click', () => { tools.close(); clearOrders(st.open_by_age); }); body.prepend(b);
     }
     if (st.perms.menu) { const b = h('button', 'btn', 'Add a dosa to the menu'); b.type = 'button'; b.style.cssText = 'display:block;width:100%;margin-bottom:12px'; b.addEventListener('click', () => SB.addMenuItemDialog('', () => {})); body.append(b); }
     if (st.perms.tawas) {
