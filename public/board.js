@@ -43,6 +43,13 @@ async function dispatch(o) {
   const el = SB.showToast(`${who(o)} dispatched`, async () => { SB.closeToast(el); try { await post(`/recall?id=${o.id}`); } catch (e) { SB.toast(e.message); } });
   setTimeout(() => SB.closeToast(el), 5000);
 }
+// the ready part of an order goes out now; the rest stays on its tawas
+async function dispatchPart(o, items) {
+  const send = on => SB.api('POST', `/api/orders/${o.id}/send`, { items, on });
+  await send(true);
+  const el = SB.showToast(`${who(o)}: ${items.map(n => `${o.items[n].qty} ${dosaName(o.items[n])}`).join(', ')} dispatched`, async () => { SB.closeToast(el); try { await send(false); } catch (e) { SB.toast(e.message); } });
+  setTimeout(() => SB.closeToast(el), 5000);
+}
 const undoBtn = (what, fn) => { const b = button('undo-btn', '↩', fn); b.setAttribute('aria-label', what); b.title = 'Undo'; return b; };
 
 /* ---------- cards ---------- */
@@ -93,10 +100,14 @@ function tawaCard(o, t) {
 }
 function readyCard(o) {
   const c = h('article', 'k-card' + (o.readyAt ? ' all' : '')); c.append(head(o, true));
-  o.items.forEach((i, n) => { if (i.ready) c.append(line(i, undoBtn(`${dosaName(i)} of ${who(o)} is not ready`, () => setReady(o, n, false)))); });
+  const here = [], out = o.items.filter(i => i.sent);
+  o.items.forEach((i, n) => { if (i.ready && !i.sent) { here.push(n); c.append(line(i, undoBtn(`${dosaName(i)} of ${who(o)} is not ready`, () => setReady(o, n, false)))); } });
+  if (out.length) c.append(h('p', 'note', 'Already dispatched: ' + out.map(i => `${i.qty} ${dosaName(i)}`).join(', ')));
   if (!o.readyAt) {
     const w = o.items.filter(i => !i.ready && isDosa(i)).map(i => `${i.qty} ${dosaName(i)} (${i.tawa ? tawaName(i.tawa) : 'not started'})`);
-    c.append(h('p', 'k-wait', 'Wait for ' + w.join(', '))); return c;
+    c.append(h('p', 'k-wait', 'Still to come: ' + w.join(', ')));
+    const n = here.reduce((s, k) => s + o.items[k].qty, 0), go = button('go wide-btn', `DISPATCH ${n} NOW`, () => dispatchPart(o, here)); go.setAttribute('aria-label', `Dispatch ${dosas(n)} of ${who(o)} now, the rest follows`);
+    c.append(go); return c;
   }
   const row = h('div', 'k-row'), bell = button('bell', '🔔', async () => { await post(`/announce?id=${o.id}`); SB.toast('Announced on the TV'); });
   bell.setAttribute('aria-label', `Announce ${who(o)} on the TV`); row.append(bell, button('go', 'DISPATCH', () => dispatch(o))); c.append(row);
@@ -171,7 +182,7 @@ function draw() {
     const n = summary(k.foot, t, list); k.count.textContent = n ? dosas(n) : ''; want.push(k.el);
   }
   // whole orders first: they can go now
-  const d = column('done', 'Dispatch', 'done'), rd = list.filter(o => o.readyAt || o.items.some(i => i.ready && isDosa(i))).sort((a, b) => !a.readyAt - !b.readyAt || (a.readyAt || 0) - (b.readyAt || 0) || a.id - b.id), all = rd.filter(o => o.readyAt).length;
+  const d = column('done', 'Dispatch', 'done'), rd = list.filter(o => o.readyAt || o.items.some(i => i.ready && !i.sent && isDosa(i))).sort((a, b) => !a.readyAt - !b.readyAt || (a.readyAt || 0) - (b.readyAt || 0) || a.id - b.id), all = rd.filter(o => o.readyAt).length;
   fill(d, rd, readyCard, 'Ready orders show here'); d.count.textContent = all ? `${all} ready` : ''; want.push(d.el);
   if (want.length !== board.children.length || want.some((el, n) => board.children[n] !== el)) board.replaceChildren(...want);
   $('count').textContent = `${orders.size} open`;

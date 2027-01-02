@@ -92,6 +92,7 @@ const MIGRATIONS = [
     ALTER TABLE batches_new RENAME TO batches;
   ` },
   { id: 13, name: 'orders_arrived', sql: `ALTER TABLE orders ADD COLUMN arrived_at INTEGER;` },   // received_at: the time on the KOT; arrived_at: when it reached this PC
+  { id: 14, name: 'item_sent', sql: `ALTER TABLE order_items ADD COLUMN sent_at INTEGER;` },   // handed out before the rest of its order
 ];
 
 function migrate(db) {

@@ -71,3 +71,19 @@ test('the wait estimate counts the time to cook, not the time waiting to be hand
   const r = display.compute(db);
   assert.ok(r.per_wave_minutes < 5.5, `used ${r.per_wave_minutes}, should stay near 4, not 9`);
 });
+
+test('the ready part of an order goes out first; the order stays open until the rest goes too', async () => {
+  const api = await startApi(), { seedOrder } = require('./helpers'), orders = require('../src/orders'), o = seedOrder(api.db, [['Masala Dosa', '', 2], ['Plain Dosa', '', 1], ['Onion Dosa', '', 1]]);
+  const send = (items, on) => api.call('POST', `/api/orders/${o.id}/send`, { items, on }), sent = () => orders.shape(api.db, o.id).items.map(i => i.sent);
+  assert.equal((await send([1])).status, 400, 'not ready yet'); assert.equal((await send([])).status, 400); assert.equal((await send([9])).status, 400);
+  await api.call('POST', `/item?id=${o.id}&i=1&ready=1`);
+  assert.equal((await send([1])).status, 200); assert.deepEqual(sent(), [false, true, false]);
+  assert.equal((await send([1], false)).status, 200); assert.deepEqual(sent(), [false, false, false], 'undo');
+  await send([1]); await api.call('POST', `/item?id=${o.id}&i=1&ready=0`); assert.deepEqual(sent(), [false, false, false], 'not ready after all');
+  await api.call('POST', `/item?id=${o.id}&i=1&ready=1`); await send([1]);
+  let s = orders.shape(api.db, o.id); assert.equal(s.done, false); assert.equal(s.readyAt, null);
+  const tv = (await api.call('GET', '/api/eta')).body.orders[0]; assert.equal(tv.state, 'preparing', 'the TV waits for the rest');
+  await api.call('POST', `/ready?id=${o.id}`); s = orders.shape(api.db, o.id); assert.ok(s.readyAt); assert.deepEqual(sent(), [false, true, false]);
+  await api.call('POST', `/done?id=${o.id}`); assert.equal(orders.shape(api.db, o.id).done, true); assert.equal((await send([0])).status, 400, 'the order is gone');
+  await api.close();
+});

@@ -67,7 +67,7 @@ One column for new orders, one for each tawa that is on (Settings > Tawa Configu
 - **New orders**: every KOT from all POS, oldest first. **Tawa 1 →** puts those dosas on that tawa, at any time, also while it is already cooking (dosas made extra). A KOT with dosas for two tawas gets a button for each. A line moves whole: 20 Masala are not split.
 - **Which tawa makes which dosa** is set by tapping in Settings > Tawa Configuration. A dosa with one tawa needs one tap; a dosa with none chosen, or not in the menu yet, shows a button for every tawa.
 - **Tawa columns**: each dosa type of each KOT has its own **READY**. **↩** sends it back to New orders. Under the column: how many of each dosa are on the tawa, and how many more wait in New orders.
-- **Dispatch**: an order shows here from its first ready dosa. While others are missing it says what it waits for and where; **DISPATCH** comes when all are ready. **↩** sends a dosa back to its tawa. 🔔 announces the number on the TV.
+- **Dispatch**: an order shows here from its first ready dosa. While others are missing it says what is still to come and where. **DISPATCH 1 NOW** hands out the ready part; the rest stays on its tawa and comes back here when it is ready. **DISPATCH** comes when all are ready. **↩** sends a dosa back to its tawa. 🔔 announces the number on the TV.
 - Items no tawa makes (coffee: switch "Cooked on the tawa" off in the menu) turn ready with the last dosa.
 - ••• on a card: **Customer will wait** takes the order off the tawas until **Cook now**; **Cancel order** removes it from the board and the TV (Past orders > Recall brings it back).
 - On a phone, swipe sideways between the columns.

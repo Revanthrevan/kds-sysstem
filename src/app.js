@@ -22,7 +22,7 @@ const { createSpeaker } = require('./speaker');
 const petpooja = require('./petpooja');
 const kotslip = require('./kotslip');
 
-const BUILD = 16;   // the pages compare this with their own number: a page newer than the running program tells the person to restart it
+const BUILD = 17;   // the pages compare this with their own number: a page newer than the running program tells the person to restart it
 
 const OLD_MIN = [180, 60, 30, 0];   // Tools > Clear orders: older than this many minutes (0 = every open order)
 
@@ -139,6 +139,11 @@ function createApp(db, opts = {}) {
   const pull = (c, action, fn) => { if (!orders.isOpen(db, id(c))) throw bad('That order is not open any more'); fn(db, id(c), true); audit(db, c.user.name, action, 'order', id(c), null); return { order_id: id(c) }; };
   route('POST', '/api/orders/:id/later', 'master', c => { const r = pull(c, 'order_later', orders.hold); send('held', { id: r.order_id, held: true }); update(r.order_id); refresh('production'); return r; });
   route('POST', '/api/orders/:id/cancel', 'master', c => { const r = pull(c, 'order_cancel', orders.cancel); send('done', { id: r.order_id }); refresh('production'); return r; });
+  // the ready dosas of an order go out before the rest of it
+  route('POST', '/api/orders/:id/send', 'master', c => {
+    const on = c.body.on !== false; orders.sendItems(db, id(c), c.body.items, on);
+    audit(db, 'kitchen screen', on ? 'order_part_sent' : 'order_part_back', 'order', id(c), { items: c.body.items }); update(id(c)); return { order_id: id(c) };
+  });
   route('POST', '/api/batches/:id/print', 'master', async c => {
     const r = await printjobs.printSlip(db, { batchId: id(c), templateId: c.body.templateId, content: c.body.content, routeId: c.body.routeId, copies: c.body.copies, idempotencyKey: c.body.idempotencyKey, user: c.user }, deps);
     refresh('print'); return r;
