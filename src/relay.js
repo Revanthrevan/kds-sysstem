@@ -47,6 +47,7 @@ function create({ dir, configured = '', httpPort = 3100, kotPort = 9100, address
   // ---- KOTs on their way ----
   const waiting = () => { try { return fs.readdirSync(queue).filter(f => f.endsWith('.kot')).sort(); } catch (e) { return []; } };
   function add(buf) {
+    if (buf.length < 8 && !/[!-~]/.test(buf.toString('latin1'))) return;      // the blank page Windows sends after a print
     lastJob = Date.now();
     if (buf.length > BIGGEST) return log(`Ignored a print of ${buf.length} bytes: too big for a KOT`);
     const name = `${lastJob}-${String(++count).padStart(6, '0')}-${crypto.randomBytes(4).toString('hex')}.kot`, part = path.join(queue, name + '.part');

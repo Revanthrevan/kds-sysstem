@@ -11,8 +11,9 @@ $data = "$env:ProgramData\SmashBoard"; $captures = "$data\captures"; $kotPort = 
 $billSeconds = if ($env:SB_BILL_SECONDS) { [int]$env:SB_BILL_SECONDS } else { 120 }
 $saved = Get-ItemProperty 'HKLM:\Software\SmashBoard' -ErrorAction SilentlyContinue; $printer = $saved.Printer
 $second = [bool]$saved.Main; $relay = $null      # a second POS: the program on this PC hands its KOTs to the main PC
-$main = ''; function FindMain { try { $script:relay = Invoke-RestMethod 'http://127.0.0.1:3100/ping' -TimeoutSec 5; $script:main = $relay.main } catch { $script:relay = $null } }
-if ($second) { $end = (Get-Date).AddSeconds(30); do { FindMain; if (-not $main) { Start-Sleep 1 } } while (-not $main -and (Get-Date) -lt $end) }
+$main = ''
+function Relay { try { Invoke-RestMethod 'http://127.0.0.1:3100/ping' -TimeoutSec 5 } catch { $null } }
+if ($second) { $end = (Get-Date).AddSeconds(30); do { $relay = Relay; $main = $relay.main; if (-not $main) { Start-Sleep 1 } } while (-not $main -and (Get-Date) -lt $end) }
 $where = if ($second) { "the main PC ($(if ($main) { $main } else { 'not found' }))" } else { 'this PC' }
 if (-not $printer) { $printer = 'SmashKDS' }
 $lines = New-Object System.Collections.ArrayList

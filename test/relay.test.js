@@ -89,6 +89,7 @@ test('one print the main PC refuses does not hold up the others, and a KOT from 
   const main = await mainPc('127.0.0.3', port, undefined, (q, s) => { if (q.url === '/ping') return s.end('{"kds":true,"id":"a"}'); const b = []; q.on('data', d => b.push(d)).on('end', () => { const t = Buffer.concat(b).toString(); if (t === 'bad') s.statusCode = 500; else got.push(t); s.end('{}'); }); });
   const pos = second(port); fs.writeFileSync(path.join(pos.dir, 'waiting', `${Date.now() - 13 * 3600000}-000001-aaaa.kot`), 'yesterday');
   try {
+    pos.add(Buffer.from('\r\n\f'));                 // the blank page Windows sends after a print is nothing to keep
     pos.add(Buffer.from('bad')); pos.add(Buffer.from('good'));
     await until(() => got.length === 1); assert.deepEqual(got, ['good']); assert.equal(pos.waiting().length, 0);
     assert.equal(fs.readdirSync(path.join(pos.dir, 'waiting')).filter(f => f.endsWith('.refused')).length, 1);
