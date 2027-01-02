@@ -86,7 +86,7 @@ async function updatesPage(page) {
   const paint = u => {
     auto.box.checked = u.auto; card.textContent = '';
     const say = u.installing ? 'Installing the new version. The board is away for about 2 minutes and comes back by itself.' : u.available ? `Version ${u.latest} is ready.` : u.offline ? 'Could not look for a new version. Is this PC connected to the internet?' : u.checked_at ? 'This is the newest version.' : 'Not checked yet.';
-    card.append(h('strong', null, `Smash Board ${u.version}`), h('p', 'muted', say));
+    card.append(h('strong', null, `Main PC: Smash Board ${u.version}`), h('p', 'muted', say));
     if (u.updated_at) card.append(h('p', 'muted small', `Last update: ${new Date(u.updated_at).toLocaleString()}`));
     if (u.failed) card.append(h('p', 'muted', `The last update did not work: ${u.failed}`));
     if (!u.supported) { card.append(h('p', 'muted', 'Automatic updates work on the main PC, installed with SmashBoard-Setup.')); return; }
@@ -98,6 +98,15 @@ async function updatesPage(page) {
   };
   page.append(h('h1', null, 'Updates'), h('p', 'lead', 'New versions of Smash Board. Orders, menu, PIN and printer stay the same.'), card);
   paint(await SB.api('GET', '/api/updates'));
+  // the app on a tablet or TV has a version of its own: people look for it here
+  const apps = h('div', 'card'); page.append(apps);
+  const paintApps = async () => {
+    const [st, offer] = await Promise.all([SB.api('GET', '/api/screens'), SB.api('GET', '/api/app')]);
+    apps.replaceChildren(h('strong', null, 'Apps on tablets and TVs'), ...(st.apps.length ? st.apps.map(a => h('p', null, `${a.role === 'tv' ? 'Customer TV' : 'Kitchen board'}: app ${a.version}${a.version === offer.version ? ', the newest' : `. Version ${offer.version} is ready: press Back on the device and choose "Update this app"`}`))
+      : [h('p', 'muted', 'No app of version 1.2 or newer is connected.')]), h('p', 'muted small', `An app is missing in this list? It is older. Install version ${offer.version} over it once: Screens & Connection shows the code to scan. On Android 12 or newer it then updates by itself.`));
+  };
+  const timer = setInterval(() => { if (!page.isConnected) return clearInterval(timer); paintApps().catch(() => {}); }, 10000);
+  await paintApps().catch(() => apps.remove());
 }
 
 /* ---------- Tawa Configuration ---------- */
