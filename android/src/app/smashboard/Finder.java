@@ -20,7 +20,6 @@ import java.util.concurrent.TimeUnit;
 /** Finds the main PC: asks every address of this device's own network whether Smash Board answers there. */
 final class Finder {
   static final int PORT = 3100;
-  private static final int WORKERS = 64, TIMEOUT_MS = 1500;
 
   private Finder() { }
 
@@ -42,13 +41,18 @@ final class Finder {
     }
   }
 
-  /** Every Smash Board on this network, as "address:port". Takes about 6 seconds. */
+  /** Every Smash Board on this network, as "address:port". Quick first (6 seconds); if nothing answers, once more with patience, because busy Wi-Fi loses some questions. */
   static List<String> search() {
+    List<String> found = search(64, 1500);
+    return found.isEmpty() && !Thread.currentThread().isInterrupted() ? search(48, 3000) : found;
+  }
+
+  private static List<String> search(int workers, final int timeoutMs) {
     final List<String> found = Collections.synchronizedList(new ArrayList<String>());
-    ExecutorService pool = Executors.newFixedThreadPool(WORKERS);
+    ExecutorService pool = Executors.newFixedThreadPool(workers);
     for (final String address : neighbours()) {
       pool.execute(new Runnable() {
-        @Override public void run() { if (answers(address + ":" + PORT, TIMEOUT_MS)) found.add(address + ":" + PORT); }
+        @Override public void run() { if (answers(address + ":" + PORT, timeoutMs)) found.add(address + ":" + PORT); }
       });
     }
     pool.shutdown();

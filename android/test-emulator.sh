@@ -55,9 +55,11 @@ page 1; adb shell appops set $app SYSTEM_ALERT_WINDOW allow; adb shell input key
 page 2; adb shell appops set $app REQUEST_INSTALL_PACKAGES allow; adb shell input keyevent BACK
 sleep 3; on_top || open_app
 until_ok 'both permissions, then back to the page' 60 connected $role; sleep 5; shot 2-page
+if [ "$kind" = tablet ]; then
 adb shell settings put system accelerometer_rotation 0; adb shell settings put system user_rotation 1; sleep 4
 adb exec-out screencap -p > "$work/r.png"; [ "$(identify -format '%[fx:w>h]' "$work/r.png")" = 1 ] && echo 'ok    stays landscape when the device is turned' || { shot rotated; fail 'stays landscape when the device is turned'; }
 adb shell settings put system user_rotation 0
+fi
 if [ "$kind" = tv ]; then
   curl -s -X POST "http://127.0.0.1:3100/announce?id=1"
   until_ok 'the TV asks for the spoken sentence without a press' 30 connected spoken; sleep 3; shot 3-spoken
@@ -94,6 +96,8 @@ until_ok 'and shows the page' 90 connected $role; sleep 5; shot 8-restarted
 if [ "$kind" = tablet ]; then
   stop_pc; adb shell pm clear $app > /dev/null; open_app; until_ok 'starts again from nothing' 30 sees 'What is this screen for?'; tap 'Kitchen board'
   until_ok 'says when no main PC is found' 60 sees 'The main PC was not found'; shot 6-not-found
+  start_pc; until_ok 'finds the main PC by itself when it comes later' 60 connected board
+  adb shell pm clear $app > /dev/null; stop_pc; open_app; until_ok 'asks again' 30 sees 'What is this screen for?'; tap 'Kitchen board'; until_ok 'not found again' 60 sees 'The main PC was not found'
   start_pc; tap 'Or type the address[^"]*'; sleep 2; adb shell input text 10.0.2.2; sleep 1; shot 7-typing; adb shell input keyevent ENTER
   until_ok 'connects to a typed address' 40 connected board
 fi

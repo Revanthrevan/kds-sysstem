@@ -55,11 +55,11 @@ import java.util.concurrent.Executors;
  */
 public final class MainActivity extends Activity {
   private static final String BOARD = "board", TV = "tv";
-  private static final int CHECK_MS = 10000, LOST_AFTER = 3, OFFER_MS = 60000;           // 3 checks without an answer: look for the PC at another address
+  private static final int CHECK_MS = 10000, SEARCH_AGAIN_MS = 10000, LOST_AFTER = 3, OFFER_MS = 60000;           // 3 checks without an answer: look for the PC at another address
   private static final int INK = 0xFFFFFFFF, SOFT = 0xFFB6C0D1, ACCENT = 0xFF0A6FE8, PANEL = 0xFF243049;
 
   private final Handler main = new Handler(Looper.getMainLooper());
-  private final ExecutorService worker = Executors.newSingleThreadExecutor();
+  private final ExecutorService worker = Executors.newFixedThreadPool(2);
   private SharedPreferences prefs;
   private FrameLayout root;
   private WebView web;
@@ -248,7 +248,7 @@ public final class MainActivity extends Activity {
 
   private void nextSetupStep() {
     int step = setupStep++;
-    if (step == 1 && !Settings.canDrawOverlays(this)) { if (openSettings(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "1. Switch on Smash Board, then press Back")) return; step = setupStep++; }
+    if (step == 1 && !Settings.canDrawOverlays(this)) { if (openSettings(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "1. Find Smash Board, switch it on, then press Back")) return; step = setupStep++; }
     if (step <= 2 && Build.VERSION.SDK_INT >= 31 && !Updater.mayInstall(this)) { setupStep = 3; if (openSettings("android.settings.MANAGE_UNKNOWN_APP_SOURCES", "2. Switch on Smash Board, then press Back")) return; }
     setupStep = 0;
     Toast.makeText(this, aloneReady() ? "Done. Smash Board now does this by itself." : "Not switched on. You can try again with the Back button.", Toast.LENGTH_LONG).show();
@@ -305,13 +305,31 @@ public final class MainActivity extends Activity {
     if (found.size() == 1) { use(found.get(0)); return; }
     LinearLayout box;
     if (found.isEmpty()) {
-      box = showPanel("The main PC was not found", "1. Is the main PC on, and does Smash Board run there?\n2. Is this device on the same Wi-Fi as the main PC?\nThe address is on the main PC in Settings > Screens & Connection.", false);
+      box = showPanel("The main PC was not found", "Searching again by itself. Meanwhile, check:\n1. Is the main PC on, and does Smash Board run there?\n2. Is this device on the same Wi-Fi as the main PC?\nThe address is on the main PC in Settings > Screens & Connection.", false);
       addButton(box, "Search again", true, new Runnable() { @Override public void run() { search(); } });
     } else {
       box = showPanel("Which one is the main PC?", "Smash Board answers at more than one address.", false);
       for (final String host : found) addButton(box, host.replace(":" + Finder.PORT, ""), true, new Runnable() { @Override public void run() { use(host); } });
     }
     addTyping(box);
+    keepSearching(searchId);
+  }
+
+  /** The Wi-Fi or the main PC may come later than this device: look again and again while the question is on the screen. */
+  private void keepSearching(final int id) {
+    main.postDelayed(new Runnable() {
+      @Override public void run() {
+        if (id != searchId) return;
+        if (!visible) { keepSearching(id); return; }
+        worker.execute(new Runnable() {
+          @Override public void run() {
+            useShopNetwork();
+            final List<String> found = Finder.search();
+            main.post(new Runnable() { @Override public void run() { if (id == searchId) { if (found.size() == 1) use(found.get(0)); else keepSearching(id); } } });
+          }
+        });
+      }
+    }, SEARCH_AGAIN_MS);
   }
 
   private void use(String host) { searchId++; prefs.edit().putString("host", host).apply(); openPage(); main.removeCallbacks(check); main.postDelayed(check, CHECK_MS); }
