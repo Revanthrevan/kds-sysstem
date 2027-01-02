@@ -22,7 +22,7 @@ const { createSpeaker } = require('./speaker');
 const petpooja = require('./petpooja');
 const kotslip = require('./kotslip');
 
-const BUILD = 17;   // the pages compare this with their own number: a page newer than the running program tells the person to restart it
+const BUILD = 18;   // the pages compare this with their own number: a page newer than the running program tells the person to restart it
 
 const OLD_MIN = [180, 60, 30, 0];   // Tools > Clear orders: older than this many minutes (0 = every open order)
 

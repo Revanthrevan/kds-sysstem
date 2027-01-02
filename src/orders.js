@@ -161,4 +161,4 @@ function dueForDispatch(db, now, minutes) {
 const unmapped = db => all(db, `SELECT oi.raw_name, SUM(oi.qty) AS qty FROM order_items oi JOIN orders o ON o.id = oi.order_id
   WHERE o.status = 'open' AND oi.ready = 0 AND oi.menu_item_id IS NULL GROUP BY oi.raw_name ORDER BY MIN(oi.id)`);
 
-module.exports = { isOpen, byExternal, ingest, shape, openOrders, setItemReady, readyItem, moveItems, sendItems, markAllReady, markDone, cancel, hold, recent, recall, dueForDispatch, unmapped, countOld, clearOld, fixTimes, clearForgotten };
+module.exports = { allowedTawas, isOpen, byExternal, ingest, shape, openOrders, setItemReady, readyItem, moveItems, sendItems, markAllReady, markDone, cancel, hold, recent, recall, dueForDispatch, unmapped, countOld, clearOld, fixTimes, clearForgotten };

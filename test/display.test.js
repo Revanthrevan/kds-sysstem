@@ -12,32 +12,33 @@ test('queue: later orders wait for the dosas ahead of them, in order', () => {
   const db = freshDb();   // 3 tawas x 4 = 12 at once
   const a = seedOrder(db, [['Masala Dosa', '', 10]], 1), b = seedOrder(db, [['Plain Dosa', '', 6]], 2), c = seedOrder(db, [['Onion Dosa', '', 2]], 3);
   const r = display.compute(db), by = Object.fromEntries(r.orders.map(o => [o.id, o]));
-  assert.equal(r.capacity, 12);
   assert.equal(by[a.id].ahead, 0); assert.equal(by[b.id].ahead, 10); assert.equal(by[c.id].ahead, 16);
   assert.ok(by[a.id].eta < by[b.id].eta, 'order 2 needs a second round');
   assert.ok(by[b.id].eta <= by[c.id].eta);
 });
 
-test('estimate is never in the past, even when the order is already late', () => {
-  const db = freshDb(); const a = seedOrder(db, [['Masala Dosa', '', 2]]);
-  age(db, a.id, 40);                       // waiting for 40 minutes
-  const o = display.compute(db).orders.find(x => x.id === a.id);
-  assert.ok(o.eta > Date.now(), 'still in the future');
-  assert.ok(o.eta - Date.now() <= 3 * MIN, 'but only a little ahead, not a huge overdue-style jump');
+test('the TV uses exactly the times that were set, whatever was finished before', () => {
+  const db = freshDb(), now = Date.now(), t1 = dbm.get(db, 'SELECT id FROM tawas ORDER BY id').id; dbm.setSetting(db, 'display', { wave_minutes: 8, handover_minutes: 1 });
+  const eta = id => (display.compute(db, now).orders.find(o => o.id === id).eta - now) / MIN;
+  const a = seedOrder(db, [['Masala Dosa', '', 2]], 1);
+  for (let i = 0; i < 20; i++) {                        // a busy kitchen: orders finish 40 seconds apart
+    const o = seedOrder(db, [['Masala Dosa', '', 1]], 100 + i), end = now - (20 - i) * 40000;
+    dbm.run(db, `UPDATE orders SET received_at = ?, ready_at = ?, done_at = ?, status = 'done' WHERE id = ?`, end - 8 * MIN, end, end, o.id);
+  }
+  assert.equal(eta(a.id), 9); assert.equal(display.compute(db, now).wait_minutes, 9);
+  age(db, a.id, 40); assert.equal(eta(a.id), 9, 'not on a tawa yet: it still needs the whole time');
+  orders.moveItems(db, a.id, [0], t1); const on = m => dbm.run(db, 'UPDATE order_items SET tawa_at = ? WHERE order_id = ?', now - m * MIN, a.id);
+  on(3); assert.equal(eta(a.id), 6, 'counts down from the moment it went on the tawa'); on(40); assert.equal(eta(a.id), 0.5, 'late: almost ready, never in the past');
 });
 
-test('estimate learns from finished orders', () => {
-  const db = freshDb();
-  const base = display.compute(db).per_wave_minutes;
-  // five single-round orders that each took 8 minutes
-  for (let i = 0; i < 5; i++) {
-    const o = seedOrder(db, [['Masala Dosa', '', 2]], 10 + i);
-    const t0 = Date.now() - (60 - i * 10) * MIN;
-    dbm.run(db, `UPDATE orders SET received_at = ?, done_at = ?, status = 'done' WHERE id = ?`, t0, t0 + 8 * MIN, o.id);
-  }
-  const learned = display.compute(db);
-  assert.equal(learned.samples, 5);
-  assert.ok(learned.per_wave_minutes > base + 1, `learned ${learned.per_wave_minutes} vs base ${base}`);
+test('a dosa waits for a free place on its own tawa only', () => {
+  const db = freshDb(), now = Date.now(), [t1, t2] = dbm.all(db, 'SELECT id FROM tawas ORDER BY id').map(t => t.id); dbm.setSetting(db, 'display', { wave_minutes: 6, handover_minutes: 0 });
+  const a = seedOrder(db, [['Masala Dosa', '', 4]], 1), b = seedOrder(db, [['Masala Dosa', '', 1]], 2), c = seedOrder(db, [['Onion Dosa', '', 1]], 3);
+  dbm.run(db, `UPDATE menu_items SET tawa_ids = ? WHERE name = 'Masala Dosa'`, JSON.stringify([t1])); dbm.run(db, `UPDATE menu_items SET tawa_ids = ? WHERE name = 'Onion Dosa'`, JSON.stringify([t2]));
+  orders.moveItems(db, a.id, [0], t1); dbm.run(db, 'UPDATE order_items SET tawa_at = ? WHERE order_id = ?', now - 2 * MIN, a.id);
+  const r = display.compute(db, now), eta = o => (r.orders.find(x => x.id === o.id).eta - now) / MIN;
+  assert.deepEqual([a, b, c].map(eta), [4, 10, 6], 'tawa 1 is full for 4 more minutes, tawa 2 is free');
+  assert.equal(r.orders.find(x => x.id === a.id).ahead, 0); assert.equal(r.orders.find(x => x.id === b.id).ahead, 4);
 });
 
 test('ready numbers: an order is ready when all its items are on, and leaves the screen when dispatched', () => {

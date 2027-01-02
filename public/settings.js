@@ -296,6 +296,8 @@ async function displayPage(page) {
   if (!host) { try { const sc = await SB.api('GET', '/api/screens'); if (sc.ips[0]) host = `http://${sc.ips[0]}:${sc.http_port}`; } catch (e) {} }
   const url = (host || 'http://<this PC\'s IP address>:' + (location.port || 80)) + '/display';
   const showWait = chk(c.show_wait, 'Show how long a new order would wait (top of the screen)');
+  const total = h('strong'), sum = () => { total.textContent = `Customers see: about ${Math.ceil((+wave.value || 0) + (+hand.value || 0))} min when the tawas are free`; };
+  wave.addEventListener('input', sum); hand.addEventListener('input', sum); sum();
   page.append(h('h1', null, 'Customer Display'), h('p', 'lead', 'The TV opens this address in its browser:'),
     E('div', 'card', E('strong', null, url), E('p', 'muted', 'Use the PC\'s network address, never "localhost", on the TV. Shows numbers only, no names or items.')),
     E('div', 'card form', E('strong', null, 'Automatic touches'), E('p', 'muted', 'The page also reloads itself after an update, hides the mouse, keeps the layout steady for any screen size and shows a welcome screen when there are no orders. Nothing to set for those.'),
@@ -306,8 +308,8 @@ async function displayPage(page) {
     E('div', 'card form', E('strong', null, 'Dispatch'), E('p', 'muted', 'When every item switch of an order is on, the order is READY: its number turns green on the TV and the voice calls it. The kitchen then presses Dispatch. If nobody does, it is dispatched by itself after this many minutes.'),
       lab('Automatic dispatch after (minutes, 0 = never)', adis),
       lab('Clear orders nobody finished on the board', aclr), E('p', 'muted small', 'For orders that were served without pressing Ready. They leave the board and the TV by themselves.')),
-    E('div', 'card form', E('strong', null, 'Waiting time'), E('p', 'muted', 'The estimate learns from the orders your kitchen really finished. These numbers are only the starting guess for the first few orders.'),
-      lab('Minutes for one round of dosas on the tawas', wave), lab('Minutes to pack and hand over', hand)),
+    E('div', 'card form', E('strong', null, 'Waiting time'), E('p', 'muted', 'The TV uses exactly these times. The countdown starts when the dosa is put on a tawa. When the tawas are full, the wait for a free place is added.'),
+      lab('Minutes a dosa needs on the tawa', wave), lab('Minutes to pack and hand over', hand), total),
     E('div', 'card form', E('strong', null, 'Voice'), vOn.label, vReady.label, lab('Speed', rate), lab('Voice', gender), lab('Language code (en-IN, en-GB, hi-IN, kn-IN…)', lang), lab('Times to repeat (1 to 3)', rep), lab('What it says for one number. Keep {n} where the number goes', tpl), lab('What it says when several numbers are announced together. {n} becomes every number one by one, like "1 2, 1 5 and 2 1"', tplMany),
       E('div', 'row', btn('Test on the TV', '', async () => { await SB.api('POST', '/api/display/test', {}); SB.toast('Sent: the TV shows 0 and says it'); }), E('span', 'muted small', 'Shows number 0 on the TV for a few seconds and speaks it. If nothing is heard, press OK on the TV remote once.')),
       E('p', 'muted', 'The voice is made by the TV\'s browser; if the TV cannot speak, the kitchen PC makes it with its Windows voices and the TV plays it (run test-voice.bat to check). The exact male or female sound depends on the voices installed. Someone must press OK on the TV remote once after the page opens, otherwise browsers keep the sound off.')),

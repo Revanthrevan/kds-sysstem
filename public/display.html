@@ -43,7 +43,7 @@ body.stale #grid{opacity:.45;filter:grayscale(.5)}
 .ring path{fill:none;stroke-linecap:round;shape-rendering:geometricPrecision}
 .ring .track{stroke:rgba(255,255,255,.1)}
 .ring .bar{stroke:var(--c);stroke-dasharray:1;transition:stroke .7s ease}
-.tok{font-size:calc(var(--u)*.4);font-weight:800;letter-spacing:-.03em;line-height:1;font-variant-numeric:tabular-nums}
+.tok{font-size:calc(var(--u)*var(--n,.4));font-weight:800;letter-spacing:-.03em;line-height:1;font-variant-numeric:tabular-nums}
 .sub{margin-top:calc(var(--u)*.05);font-size:calc(var(--u)*.105);font-weight:600;color:var(--c);transition:color .7s ease}
 .q{margin-top:calc(var(--u)*.03);font-size:calc(var(--u)*.085);color:var(--dim)}
 .card.soon{--c:var(--amber)}
@@ -176,7 +176,7 @@ const kick = (c, v) => { if (calmMotion()) return; c.sp.s.v += v; c.moving = tru
 function makeCard(o) {
   const el = document.createElement('div'); el.className = 'card';
   el.innerHTML = '<svg class="ring" xmlns="http://www.w3.org/2000/svg"><path class="track" pathLength="1"/><path class="bar" pathLength="1"/></svg><div class="tok"></div><div class="sub"></div><div class="q"></div>';
-  el.querySelector('.tok').textContent = o.label;
+  const tok = el.querySelector('.tok'); tok.textContent = o.label; tok.style.setProperty('--n', Math.min(.4, 1.32 / o.label.length).toFixed(3));   // a 4-digit number keeps clear of the ring
   const c = { el, bar: el.querySelector('.bar'), sub: el.querySelector('.sub'), q: el.querySelector('.q'), id: o.id, lastSub: '', lastQ: '', etaDisp: 0, eta: 0, sp: newSp(), press: false, moving: false };
   sizeCard(c); $('grid').append(el);
   // press feedback: the card shrinks in the very same frame as the touch (no waiting for the next animation frame), then springs back

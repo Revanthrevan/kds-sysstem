@@ -1,7 +1,8 @@
 // Customer display: settings and the waiting-time estimate (ETA).
-// The estimate is learned from the orders the kitchen really finished, so it follows the kitchen's pace.
+// The estimate uses exactly the times the admin set, and what is on the tawas right now. Nothing is learned or guessed.
 const { all, getSetting, setSetting, bad } = require('./db');
 const { audit } = require('./audit');
+const { allowedTawas } = require('./orders');
 
 const DEFAULTS = {
   messages: ['Please keep your token number ready', 'Your number turns green when your order is ready', 'Thank you for waiting'],
@@ -12,8 +13,8 @@ const DEFAULTS = {
   scroll_pause_seconds: 3,  // rest at the top and at the bottom
   auto_dispatch_minutes: 3, // a ready order is dispatched by itself after this long (0 = never)
   auto_clear_minutes: 0,    // an order nobody finished on the board leaves it by itself after this long (0 = never)
-  wave_minutes: 4,          // starting guess for one round of dosas, until the kitchen has history
-  handover_minutes: 1,      // starting guess for packing and handing over
+  wave_minutes: 4,          // how long a dosa takes, from the moment it is put on the tawa
+  handover_minutes: 1,      // packing and handing over, after the last dosa
   show_wait: true,          // header chip: how long a new order would wait right now
   voice: { enabled: true, on_ready: false, rate: 0.8, gender: 'female', lang: 'en-IN', repeat: 2, template: 'Token number {n} is ready. Please collect your order.', template_many: 'Token numbers {n} are ready. Please collect your orders.' },   // on_ready: also call a number by itself when the order turns ready (off: only the Announce button speaks); rate: 0.5 slow to 1.2 fast
 };
@@ -56,54 +57,56 @@ function saveConfig(db, actor, body) {
   return out;
 }
 
-const median = a => { const s = [...a].sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 const MIN = 60000;
 
-// dosas an order still needs cooked (items that are not on the production list do not count; unknown items are assumed to be dosas)
-const DOSA_SQL = `COALESCE(SUM(CASE WHEN m.production = 0 THEN 0 ELSE oi.qty END), 0)`;
-
+// When is each order ready? Every tawa has places (its normal number of dosas). A dosa on a tawa is ready one cooking time after it was put there.
+// A dosa not on a tawa yet takes the first place that gets free on a tawa that may make it, in the order the KOTs came, and then cooks just as long.
 function compute(db, now = Date.now()) {
-  const cfg = config(db);
-  const cap = Math.max(1, all(db, 'SELECT capacity FROM tawas WHERE active = 1').reduce((s, t) => s + t.capacity, 0));
-  const waves = n => Math.max(1, Math.ceil(n / cap));
+  const cfg = config(db), cook = cfg.wave_minutes * MIN, handover = cfg.handover_minutes * MIN;
+  const tawas = all(db, 'SELECT id, capacity, active FROM tawas'), places = new Map(tawas.map(t => [t.id, new Array(t.capacity).fill(now)]));
+  let active = tawas.filter(t => t.active).map(t => t.id);
+  if (!active.length) { active = [0]; places.set(0, new Array(12).fill(now)); }
+  // one dosa on the first free place of these tawas; returns when it is ready
+  const cookOne = ids => {
+    let best = null, at = 0;
+    for (const id of ids) places.get(id).forEach((free, n) => { if (!best || free < best[at]) { best = places.get(id); at = n; } });
+    return best[at] += cook;
+  };
 
-  // what the kitchen really did in the last 3 hours: minutes per round, including packing and handover
-  // the end of the work is when the last switch went on (ready_at), not when the order was handed over
-  const hist = all(db, `SELECT o.received_at, COALESCE(o.ready_at, o.done_at) AS done_at, ${DOSA_SQL} AS dosas FROM orders o JOIN order_items oi ON oi.order_id = o.id
-    LEFT JOIN menu_items m ON m.id = oi.menu_item_id WHERE o.status = 'done' AND o.done_at IS NOT NULL AND o.done_at > ? GROUP BY o.id ORDER BY COALESCE(o.ready_at, o.done_at)`, now - 3 * 60 * MIN);
-  const samples = []; let prevDone = 0;
-  for (const h of hist) {
-    const start = Math.max(h.received_at, prevDone); prevDone = h.done_at;
-    if (h.done_at <= start) continue;
-    samples.push((h.done_at - start) / MIN / waves(Math.max(1, h.dosas)));
+  const open = all(db, `SELECT id, token, kot_no, received_at, held FROM orders o WHERE status = 'open' AND EXISTS (SELECT 1 FROM order_items WHERE order_id = o.id) ORDER BY received_at, id`);
+  const items = new Map(open.map(o => [o.id, []]));
+  for (const i of all(db, `SELECT oi.order_id, oi.qty, oi.ready, oi.tawa_id, oi.tawa_at, m.production, m.tawa_ids FROM order_items oi JOIN orders o ON o.id = oi.order_id
+    LEFT JOIN menu_items m ON m.id = oi.menu_item_id WHERE o.status = 'open' ORDER BY oi.id`)) items.get(i.order_id).push(i);
+  const isDosa = i => i.production !== 0;                         // a dosa the menu does not know yet counts too
+
+  // what is cooking takes its places first
+  for (const o of open) for (const i of items.get(o.id)) {
+    if (i.ready || !i.tawa_id || !places.has(i.tawa_id)) continue;
+    i.end = (i.tawa_at || now) + cook;
+    const p = places.get(i.tawa_id); p.sort((a, b) => a - b);
+    for (let n = 0; n < Math.min(i.qty, p.length); n++) p[n] = Math.max(p[n], i.end);
   }
-  const recent = samples.slice(-15).map(x => Math.min(15, Math.max(1.5, x)));
-  const w = Math.min(1, recent.length / 10);                      // trust history more as it grows
-  const perWave = recent.length >= 3 ? w * median(recent) + (1 - w) * cfg.wave_minutes : cfg.wave_minutes;
-  const extra = cfg.handover_minutes * (1 - (recent.length >= 3 ? w : 0));
-  const lastDone = hist.length ? hist[hist.length - 1].done_at : 0;
 
-  const open = all(db, `SELECT o.id, o.token, o.kot_no, o.received_at, o.held,
-      ${DOSA_SQL.replace('oi.qty', '(CASE WHEN oi.ready = 0 THEN oi.qty ELSE 0 END)')} AS dosas, COUNT(oi.id) AS items, SUM(oi.ready) AS ready_items
-    FROM orders o JOIN order_items oi ON oi.order_id = o.id LEFT JOIN menu_items m ON m.id = oi.menu_item_id
-    WHERE o.status = 'open' GROUP BY o.id ORDER BY o.received_at, o.id`);
-  const label = o => String(o.token || o.kot_no || o.id);
-  const out = [];
-  // "customer asked later": the number stays on the TV, dimmed, with no countdown, and it does not push the other orders' times back
-  const waiting = open.filter(o => !o.held && o.items > 0 && o.ready_items < o.items);
-  const start = waiting.length ? Math.max(waiting[0].received_at, lastDone) : now;
-  let cum = 0;
+  const out = []; let before = 0;
   for (const o of open) {
-    if (o.held) { out.push({ id: o.id, label: label(o), state: 'later', received_at: o.received_at }); continue; }
-    if (o.items > 0 && o.ready_items >= o.items) { out.push({ id: o.id, label: label(o), state: 'ready', received_at: o.received_at }); continue; }
-    const own = Math.max(1, o.dosas), ahead = cum; cum += own;
-    let eta = start + (waves(cum) * perWave + extra) * MIN;
-    eta = Math.max(eta, o.received_at + 1.5 * MIN, now + Math.max(0.5, perWave * 0.2) * MIN);   // never in the past: a late order simply gets a later estimate
-    out.push({ id: o.id, label: label(o), state: 'preparing', received_at: o.received_at, eta: Math.round(eta), ahead, dosas: own });
+    const row = { id: o.id, label: String(o.token || o.kot_no || o.id), received_at: o.received_at }, mine = items.get(o.id), todo = mine.filter(i => !i.ready);
+    // "customer asked later": the number stays on the TV, dimmed, with no countdown, and it takes no place
+    if (o.held) { out.push({ ...row, state: 'later' }); continue; }
+    if (!todo.length) { out.push({ ...row, state: 'ready' }); continue; }
+    let end = 0, dosas = 0, queued = false;
+    for (const i of todo.filter(isDosa)) {
+      dosas += i.qty;
+      if (i.end) { end = Math.max(end, i.end); continue; }
+      queued = true;
+      const ids = allowedTawas(active, i.tawa_ids); for (let n = 0; n < i.qty; n++) end = Math.max(end, cookOne(ids));
+    }
+    // never in the past: an order that takes longer than planned says "almost ready"
+    out.push({ ...row, state: 'preparing', eta: Math.round(Math.max(end + handover, now + MIN / 2)), ahead: queued ? before : 0, dosas });
+    before += dosas;
   }
-  // what a customer who orders right now (about two dosas) would wait; shown on the TV so people know before they join the queue
-  const newEta = Math.max(start + (waves(cum + 2) * perWave + extra) * MIN, now + 1.5 * MIN);
-  return { now, wait_minutes: Math.max(2, Math.round((newEta - now) / MIN)), capacity: cap, per_wave_minutes: Math.round(perWave * 100) / 100, samples: recent.length, orders: out.sort((a, b) => a.id - b.id) };
+  // what a customer who orders two dosas right now would wait, on the busiest tawa; shown on the TV so people know before they join the queue
+  const next = Math.max(...active.map(id => { cookOne([id]); return cookOne([id]); })) + handover;
+  return { now, wait_minutes: Math.max(1, Math.round((next - now) / MIN)), orders: out.sort((a, b) => a.id - b.id) };
 }
 
 module.exports = { config, saveConfig, compute, DEFAULTS };

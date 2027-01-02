@@ -62,16 +62,6 @@ test('kitchen routes: ready, announce, recent, recall', async () => {
   } finally { await api.close(); }
 });
 
-test('the wait estimate counts the time to cook, not the time waiting to be handed over', () => {
-  const db = freshDb();
-  for (let i = 0; i < 5; i++) {
-    const o = seedOrder(db, [['Masala Dosa', '', 2]], 20 + i), t0 = Date.now() - (80 - i * 10) * MIN;
-    dbm.run(db, `UPDATE orders SET received_at = ?, ready_at = ?, done_at = ?, status = 'done' WHERE id = ?`, t0, t0 + 4 * MIN, t0 + 9 * MIN, o.id);   // cooked in 4, collected after 9
-  }
-  const r = display.compute(db);
-  assert.ok(r.per_wave_minutes < 5.5, `used ${r.per_wave_minutes}, should stay near 4, not 9`);
-});
-
 test('the ready part of an order goes out first; the order stays open until the rest goes too', async () => {
   const api = await startApi(), { seedOrder } = require('./helpers'), orders = require('../src/orders'), o = seedOrder(api.db, [['Masala Dosa', '', 2], ['Plain Dosa', '', 1], ['Onion Dosa', '', 1]]);
   const send = (items, on) => api.call('POST', `/api/orders/${o.id}/send`, { items, on }), sent = () => orders.shape(api.db, o.id).items.map(i => i.sent);
